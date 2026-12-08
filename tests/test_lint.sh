@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# 書き方の検査。スクリプトの構文と shellcheck、bash 3.2 の全角の罠、SKILL.md の frontmatter と参照先。
+# 書き方の検査。スクリプトの構文と shellcheck、bash 3.2 の全角の罠、スキルの書き方（tests/check_skills.sh）。
 set -u
 here=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
 repo=$(cd "$here/.." && pwd -P)
@@ -41,33 +41,8 @@ fi
 out=$(perl -ne 'print "$ARGV:$.: $_" if !/^\s*#/ && /\$[A-Za-z_][A-Za-z0-9_]*[^\x00-\x7F]/; close ARGV if eof' $bash_scripts $sh_scripts)
 check "全角の文字の直前に、波かっこの無い変数が無い" "" "$out"
 
-# --- SKILL.md
-for d in skills/*/; do
-  name=$(basename "$d")
-  f="${d}SKILL.md"
-  if [ ! -f "$f" ]; then
-    ng "SKILL.md が無い: $name"
-    continue
-  fi
-  check "$name: 1行目は ---" "---" "$(sed -n '1p' "$f")"
-  fm=$(sed -n '2,/^---$/p' "$f")
-  check "$name: name はフォルダの名前と同じ" "$name" "$(printf '%s\n' "$fm" | sed -n 's/^name:[[:space:]]*//p')"
-  desc=$(printf '%s\n' "$fm" | sed -n 's/^description:[[:space:]]*//p')
-  if [ -n "$desc" ]; then ok "$name: description がある"; else ng "$name: description が無い"; fi
-  # Claude Code の一覧では < > が &lt; &gt; と表示される
-  case $desc in
-    *"<"* | *">"*) ng "$name: description に < か > がある" ;;
-    *) ok "$name: description に < > が無い" ;;
-  esac
-  # Agent Skills の決まりは1024文字まで
-  if [ "$(printf '%s' "$desc" | wc -m | tr -d ' ')" -le 1024 ]; then ok "$name: description は1024文字まで"; else ng "$name: description が長すぎる"; fi
-  check "$name: 本文は500行まで" "yes" "$([ "$(wc -l <"$f")" -le 500 ] && echo yes || echo no)"
-  # 本文が指す同梱のファイルがあること（`references/x.md`、`scripts/x.sh`、`${CLAUDE_SKILL_DIR}/scripts/x.sh` など）
-  refs=$(grep -oE '(`|\$\{CLAUDE_SKILL_DIR\}/)(references|schemas|scripts)/[A-Za-z0-9._/-]*|`reference\.md' "$f" |
-    sed -E 's/^`//; s/^\$\{CLAUDE_SKILL_DIR\}\///' | sort -u)
-  for r in $refs; do
-    if [ -e "$d$r" ]; then ok "$name: $r がある"; else ng "$name: 本文が指す $r が無い"; fi
-  done
-done
+# --- スキルの書き方（名前、frontmatter、長さ、測った記録の置き場、本文が指すファイル）。中身は tests/check_skills.sh
+out=$(/bin/bash "$here/check_skills.sh" "$repo" 2>&1)
+check "スキルの書き方の決まりに外れたものが無い" "" "$out"
 
 finish
