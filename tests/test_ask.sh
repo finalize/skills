@@ -22,15 +22,17 @@ mkdir -p "$fx/repo/a/b/c"
 
 # run <現在地> <ask.sh の引数...> : 結果は RC・OUT・ERR。
 #   FAKE_MODE・FAKE_SESSIONS・FAKE_MCP_JSON・FAKE_MCP_BASE_JSON・FAKE_MCP_RC は呼ぶ前に置く。
+#   RUN_STDIN を置くと、そのファイルを標準入力にする（既定は空）。codex が受けた標準入力は $fx/stdin に残る。
+#   RUN_ENV に「名前=値」を空白区切りで置くと、ask.sh の環境変数に足す。codex に届いた REX_ の名前は、fake.log の env= の行に残る
 #   RUN_CODEX_HOME を置くと、CODEX_HOME をそこに向ける（既定は fixture の ~/.codex）
 run() {
   local cwd=$1
   shift
   : >"$fx/fake.log"
   OUT=$(cd "$cwd" && env -i PATH="$tools" HOME="$home" CODEX_HOME="${RUN_CODEX_HOME:-$ch}" XDG_STATE_HOME="$fx/state" \
-    FAKE_TMP="$fx/tmp" FAKE_LOG="$fx/fake.log" FAKE_MODE="${FAKE_MODE:-ok}" FAKE_SESSIONS="${FAKE_SESSIONS:-}" \
+    FAKE_TMP="$fx/tmp" FAKE_LOG="$fx/fake.log" FAKE_STDIN="$fx/stdin" FAKE_MODE="${FAKE_MODE:-ok}" FAKE_SESSIONS="${FAKE_SESSIONS:-}" \
     FAKE_MCP_JSON="${FAKE_MCP_JSON:-[]}" FAKE_MCP_BASE_JSON="${FAKE_MCP_BASE_JSON:-}" FAKE_MCP_RC="${FAKE_MCP_RC:-0}" \
-    /bin/sh "$ASK" "$@" 2>"$fx/err" </dev/null)
+    ${RUN_ENV:-} /bin/sh "$ASK" "$@" 2>"$fx/err" <"${RUN_STDIN:-/dev/null}")
   RC=$?
   ERR=$(cat "$fx/err")
 }
@@ -62,8 +64,14 @@ has "読むだけの権限" 'default_permissions="claude-read"' "$(argv)"
 has "読むだけなら git の外でも走る" "--skip-git-repo-check" "$(argv)"
 has "セッションを残さない" "--ephemeral" "$(argv)"
 has "標準入力を閉じる" "stdin_bytes=0" "$(cat "$fx/fake.log")"
+printf '別のデータ\n' >"$fx/other.md"
+RUN_STDIN="$fx/other.md" run "$fx/plain" "x"
+has "プロンプトが引数なら、開いている標準入力を codex に渡さない" "stdin_bytes=0" "$(cat "$fx/fake.log")"
 has "トークンを出す" "入力 1200 (うちキャッシュ 800)" "$ERR"
-has "トークンを記録する" "claude-read" "$(tail -1 "$fx/state/ask-codex/usage.tsv")"
+check "トークンを、決まった順の列に記録する" "time dir permissions effort status seconds input cached_input output reasoning_output type commands resumed session" \
+  "$(head -1 "$fx/state/ask-codex/usage.tsv" | tr '\t' ' ')"
+check "トークンを、見出しと同じ順に記録する" "$fx/plain claude-read default 0 1200 800 90 40 none 2 no 11111111-2222-7333-8444-555555555555" \
+  "$(tail -1 "$fx/state/ask-codex/usage.tsv" | cut -f2-5,7-14 | tr '\t' ' ')"
 check "一時ファイルを残さない" "" "$(ls "$fx/tmp")"
 
 run "$fx/repo" -w -C "$fx/repo" "直して"
@@ -111,10 +119,11 @@ FAKE_SESSIONS="$sid $sid2" run "$fx/plain" -r "$sid2" "x"
 has "-r: 続け方は、続けたセッションの名前" "-r $sid2 " "$(hint)"
 
 : >"$fx/fake.log"
-OUT=$(cd "$fx/plain" && printf '続き\n' | env -i PATH="$tools" HOME="$home" CODEX_HOME="$ch" \
-  XDG_STATE_HOME="$fx/state" FAKE_TMP="$fx/tmp" FAKE_LOG="$fx/fake.log" /bin/sh "$ASK" -r "$sid" - 2>/dev/null)
+printf '続き\n' >"$fx/more.md"
+RUN_STDIN="$fx/more.md" run "$fx/plain" -r "$sid" -
 a=$(argv)
 check "-r: 標準入力のプロンプトは、セッションの後ろに -- - で渡す" "$sid -- - " "${a#* resume }"
+check "-r: 標準入力のプロンプトを、そのまま渡す" "続き" "$(cat "$fx/stdin")"
 
 # ここが設計の判断: プロンプトは、必ず -- の後ろで codex に渡す。- で始まるプロンプトを、codex がオプションとして読まないようにする。
 # 本物の codex は、resume <セッション> --last を「直前のセッションを続け、<セッション> をプロンプトにする」と読んだ
@@ -249,6 +258,117 @@ check "-S に無い名前: codex を呼ばない" 0 "$(called)"
 
 run "$fx/plain" -C "$fx/nosuchdir" "x"
 check "無い作業ディレクトリ: 終了コード" 2 "$RC"
+
+# --- 頼む仕事の型（-t）。型の決まりを、頼みごとの前に付けて渡す
+# ここが設計の判断: 差分レビューとテストの穴探しは、別の呼び出しにする。1回に両方やらせると、大きくなった文脈を
+# コマンドのたびに読み直して、1回で698万トークンかかった（2026-12-12。references/measured.md）
+types="$repo/skills/ask-codex/types"
+for t in review tests; do
+  run "$fx/plain" -t "$t" "境界値を見て"
+  passed "-t ${t}"
+  check "-t ${t}: 型の決まりの後ろに、頼みごとが続く" "$(cat "$types/$t.md"; echo "境界値を見て")" "$(cat "$fx/stdin")"
+  has "-t ${t}: スキルの一覧を見せない" "-c skills.include_instructions=false" "$(argv)"
+  check "-t ${t}: 型を記録する" "$t" "$(tail -1 "$fx/state/ask-codex/usage.tsv" | cut -f11)"
+done
+printf '1行目\n- 2行目\n' >"$fx/prompt.md"
+RUN_STDIN="$fx/prompt.md" run "$fx/plain" -t review -
+passed "-t と、標準入力の頼みごと"
+check "-t と、標準入力の頼みごと: 決まりの後ろに、全部が続く" "$(cat "$types/review.md" "$fx/prompt.md")" "$(cat "$fx/stdin")"
+run "$fx/plain" -t review -r "$sid" "続き"
+check "-t と -r: プロンプトは標準入力から" "$sid -- - " "$(argv | sed 's/.* resume //')"
+check "-t と -r: 決まりの後ろに、頼みごとが続く" "$(cat "$types/review.md"; echo "続き")" "$(cat "$fx/stdin")"
+run "$fx/plain" -t review "境界値を見て"
+check "-t: codex には、標準入力がプロンプトだと渡す" "--ephemeral -c skills.include_instructions=false -- - " "--ephemeral$(argv | sed 's/.*--ephemeral//')"
+# 続け方に型が無いと、続きの回で型の決まりもスキルの一覧を見せない指定も外れ、記録も型なしになる
+run "$fx/plain" -k -t tests "x"
+check "-t と -k: 続け方にも型を付ける" "[ask-codex] 続けるとき: \"$ask_real\" -r $sid -t tests -C \"$fx/plain\" \"<プロンプト>\"" "$(hint)"
+run "$fx/plain" "x"
+check "-t なし: 何も足さない" "x " "$(argv | sed 's/.* -- //')"
+lacks "-t なし: スキルの一覧はそのまま" "skills.include_instructions" "$(argv)"
+check "-t なし: 型の欄は none" "none" "$(tail -1 "$fx/state/ask-codex/usage.tsv" | cut -f11)"
+# 型の付いた呼び出しはパイプで渡す。codex の失敗が、パイプの手前の成功に隠れないこと
+FAKE_MODE=fail run "$fx/plain" -t review "x"
+check "-t で codex が失敗: 終了コードをそのまま返す" 3 "$RC"
+run "$fx/plain" -t review -r 00000000-0000-7000-8000-000000000000 "x"
+check "-t で、無いセッションの続き: codex の終了コードをそのまま返す" 1 "$RC"
+rm -f "$fx/tmp"/*
+
+refused() { # refused <説明> <理由の文>
+  check "$1: 終了コード" 2 "$RC"
+  check "$1: codex を呼ばない" 0 "$(called)"
+  has "$1: 理由を言う" "$2" "$ERR"
+}
+printf 'secret\n' >"$fx/outside.md"
+for bad in nosuch "" "../SKILL" "$fx/outside" "review.md" "REVIEW" "*"; do
+  run "$fx/plain" -t "$bad" "x"
+  refused "-t に無い型 [${bad}]" "型が無い"
+done
+run "$fx/repo" -w -t review -C "$fx/repo" "x"
+refused "-t と -w" "一緒に使えない"
+run "$fx/plain" -t review -
+refused "-t で、頼みごとが空" "プロンプトが空"
+# 空の引数を「標準入力から読む」と取り違えると、開いたままの標準入力を待って止まるか、別のデータを頼みごととして送る
+RUN_STDIN="$fx/outside.md" run "$fx/plain" -t review ""
+refused "-t で、頼みごとが空の引数" "プロンプトが空"
+for blank in "  " "$(printf ' \n\t\n ')"; do
+  run "$fx/plain" -t review "$blank"
+  refused "-t で、頼みごとが空白だけ" "プロンプトが空"
+done
+# 決まりを読めないまま走ると、Codex は止まる条件も頼みごとも知らずに動く。写しの型を壊して見る
+cp -R "$repo/skills/ask-codex" "$fx/skill"
+: >"$fx/skill/types/review.md"
+chmod 000 "$fx/skill/types/tests.md"
+for t in review tests; do
+  ASK="$fx/skill/scripts/ask.sh" run "$fx/plain" -t "$t" "x"
+  refused "-t ${t} の決まりが、空か読めない" "型の決まりを読めない"
+done
+chmod 644 "$fx/skill/types/tests.md"
+
+# --- Rex のペインの中から呼んだとき。届くと、Rex のフックが「セッションの名前を変えて」と案内し、codex が従って道具を1回使う。
+# 道具を1回使うと全部を読み直すので、それだけで入力がほぼ倍になった（2026-12-13、5.1万が10.3万トークン）
+for how in "x" "-t review x" "-r $sid x"; do
+  # shellcheck disable=SC2086 # 引数に分ける
+  RUN_ENV="REX_BLOCK=block:1 REX_SERVER=unix:///s REX_SESSION=s REX_BIN_DIR=/b" run "$fx/plain" $how
+  passed "Rex の中から（${how}）"
+  check "Rex の中から（${how}）: どのペインかを codex に伝えない" "env=REX_BIN_DIR " "$(grep '^env=' "$fx/fake.log" | tail -1)"
+  check "Rex の中から（${how}）: MCP の一覧を取るときも伝えない" "mcp_env=REX_BIN_DIR " "$(grep '^mcp_env=' "$fx/fake.log" | sort -u)"
+done
+for only in REX_BLOCK REX_SERVER REX_SESSION; do
+  RUN_ENV="$only=x" run "$fx/plain" "x"
+  check "Rex の変数が ${only} だけのときも、伝えない" "env=" "$(grep '^env=' "$fx/fake.log" | tail -1)"
+done
+
+# --- 使用量の記録。流したコマンドの数も残す（終わったものだけを数える。偽の codex は3つ始めて2つ終える）
+rm -f "$fx/state/ask-codex/usage.tsv"
+run "$fx/plain" "x"
+has "コマンドの数を出す" "コマンド 2 回" "$ERR"
+check "記録の見出しと行の、列の数が同じ" "14 14" "$(awk -F'\t' '{ printf "%s%s", sep, NF; sep = " " }' "$fx/state/ask-codex/usage.tsv")"
+check "コマンドの数を、commands の列に残す" "commands 2" "$(cut -f12 "$fx/state/ask-codex/usage.tsv" | tr '\n' ' ' | sed 's/ $//')"
+lacks "新しいセッション: 累計とは言わない" "累計" "$ERR"
+# 続きの回に codex が返すトークンは、そのセッションの累計。見分けが付かないと、足したときに前の回を二重に数える
+run "$fx/plain" -r "$sid" "x"
+has "-r: トークンは累計だと言う" "このセッションの累計" "$ERR"
+check "-r の回は、前の回と同じセッションの名前で記録する" "$sid $sid" "$(tail -2 "$fx/state/ask-codex/usage.tsv" | cut -f14 | tr '\n' ' ' | sed 's/ $//')"
+check "-r の回を、resumed の列で見分ける" "resumed no yes" "$(cut -f13 "$fx/state/ask-codex/usage.tsv" | tr '\n' ' ' | sed 's/ $//')"
+
+run "$fx/plain" -k "x"
+check "-k で残すだけの回は、続きの回ではない" "no" "$(tail -1 "$fx/state/ask-codex/usage.tsv" | cut -f13)"
+lacks "-k で残すだけの回: 累計とは言わない" "累計" "$ERR"
+FAKE_MODE=late run "$fx/plain" "x"
+has "途中で落ちた回も、流したコマンドの数を出す" "コマンド 1 回" "$ERR"
+rm -f "$fx/tmp"/*
+# 記録できなくても、回答と終了コードは変えない
+mv "$fx/state/ask-codex/usage.tsv" "$fx/usage.keep"
+mkdir "$fx/state/ask-codex/usage.tsv"
+run "$fx/plain" "x"
+passed "記録できないとき"
+check "記録できないとき: 回答を返す" "FAKE ANSWER" "$OUT"
+has "記録できないとき: そう言う" "に記録できなかった" "$ERR"
+FAKE_MODE=fail run "$fx/plain" "x"
+check "記録できないとき: codex の失敗は、そのままの終了コード" 3 "$RC"
+rmdir "$fx/state/ask-codex/usage.tsv"
+mv "$fx/usage.keep" "$fx/state/ask-codex/usage.tsv"
+rm -f "$fx/tmp"/*
 
 # --- 失敗の扱い
 FAKE_MODE=empty run "$fx/plain" "x"
