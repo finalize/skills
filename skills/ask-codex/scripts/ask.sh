@@ -445,6 +445,8 @@ if [ -n "$effort" ]; then set -- "$@" -c "model_reasoning_effort=\"$effort\""; f
 if [ "$perm" = "claude-read" ]; then set -- "$@" --skip-git-repo-check; fi
 if [ -z "$keep" ]; then set -- "$@" --ephemeral; fi
 if [ -n "$schema" ]; then set -- "$@" --output-schema "$schema"; fi
+# 型の決まりが仕事のやり方を全部決めるので、スキルの一覧を見せない (見せると、関係のありそうなスキルの本文を読みに行った。2026-12-12)
+if [ -n "$type_file" ]; then set -- "$@" -c "skills.include_instructions=false"; fi
 # 続きも、ここまでと同じ検査と同じ指定 (プロファイル、権限、MCP を切る) で呼ぶ。resume の後ろは、セッションとプロンプトだけ
 if [ -n "$resume" ]; then set -- "$@" resume "$resume"; fi
 

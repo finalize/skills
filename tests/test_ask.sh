@@ -259,6 +259,7 @@ for t in review tests; do
   run "$fx/plain" -t "$t" "境界値を見て"
   passed "-t ${t}"
   check "-t ${t}: 型の決まりの後ろに、頼みごとが続く" "$(cat "$types/$t.md"; echo "境界値を見て")" "$(cat "$fx/stdin")"
+  has "-t ${t}: スキルの一覧を見せない" "-c skills.include_instructions=false" "$(argv)"
   check "-t ${t}: 型を記録する" "$t" "$(tail -1 "$fx/state/ask-codex/usage.tsv" | cut -f11)"
 done
 printf '1行目\n- 2行目\n' >"$fx/prompt.md"
@@ -269,6 +270,7 @@ run "$fx/plain" -t review -r "$sid" "続き"
 check "-t と -r: プロンプトは標準入力から" "$sid -- - " "$(argv | sed 's/.* resume //')"
 run "$fx/plain" "x"
 check "-t なし: 何も足さない" "x " "$(argv | sed 's/.* -- //')"
+lacks "-t なし: スキルの一覧はそのまま" "skills.include_instructions" "$(argv)"
 check "-t なし: 型の欄は none" "none" "$(tail -1 "$fx/state/ask-codex/usage.tsv" | cut -f11)"
 # 型の付いた呼び出しはパイプで渡す。codex の失敗が、パイプの手前の成功に隠れないこと
 FAKE_MODE=fail run "$fx/plain" -t review "x"
