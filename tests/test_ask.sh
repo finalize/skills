@@ -22,15 +22,16 @@ mkdir -p "$fx/repo/a/b/c"
 
 # run <現在地> <ask.sh の引数...> : 結果は RC・OUT・ERR。
 #   FAKE_MODE・FAKE_SESSIONS・FAKE_MCP_JSON・FAKE_MCP_BASE_JSON・FAKE_MCP_RC は呼ぶ前に置く。
+#   RUN_STDIN を置くと、そのファイルを標準入力にする（既定は空）。codex が受けた標準入力は $fx/stdin に残る。
 #   RUN_CODEX_HOME を置くと、CODEX_HOME をそこに向ける（既定は fixture の ~/.codex）
 run() {
   local cwd=$1
   shift
   : >"$fx/fake.log"
   OUT=$(cd "$cwd" && env -i PATH="$tools" HOME="$home" CODEX_HOME="${RUN_CODEX_HOME:-$ch}" XDG_STATE_HOME="$fx/state" \
-    FAKE_TMP="$fx/tmp" FAKE_LOG="$fx/fake.log" FAKE_MODE="${FAKE_MODE:-ok}" FAKE_SESSIONS="${FAKE_SESSIONS:-}" \
+    FAKE_TMP="$fx/tmp" FAKE_LOG="$fx/fake.log" FAKE_STDIN="$fx/stdin" FAKE_MODE="${FAKE_MODE:-ok}" FAKE_SESSIONS="${FAKE_SESSIONS:-}" \
     FAKE_MCP_JSON="${FAKE_MCP_JSON:-[]}" FAKE_MCP_BASE_JSON="${FAKE_MCP_BASE_JSON:-}" FAKE_MCP_RC="${FAKE_MCP_RC:-0}" \
-    /bin/sh "$ASK" "$@" 2>"$fx/err" </dev/null)
+    /bin/sh "$ASK" "$@" 2>"$fx/err" <"${RUN_STDIN:-/dev/null}")
   RC=$?
   ERR=$(cat "$fx/err")
 }
@@ -249,6 +250,52 @@ check "-S に無い名前: codex を呼ばない" 0 "$(called)"
 
 run "$fx/plain" -C "$fx/nosuchdir" "x"
 check "無い作業ディレクトリ: 終了コード" 2 "$RC"
+
+# --- 頼む仕事の型（-t）。型の決まりを、頼みごとの前に付けて渡す
+# ここが設計の判断: 差分レビューとテストの穴探しは、別の呼び出しにする。1回に両方やらせると、大きくなった文脈を
+# コマンドのたびに読み直して、1回で698万トークンかかった（2026-12-12。references/measured.md）
+types="$repo/skills/ask-codex/types"
+for t in review tests; do
+  run "$fx/plain" -t "$t" "境界値を見て"
+  passed "-t ${t}"
+  check "-t ${t}: 型の決まりの後ろに、頼みごとが続く" "$(cat "$types/$t.md"; echo "境界値を見て")" "$(cat "$fx/stdin")"
+  check "-t ${t}: 型を記録する" "$t" "$(tail -1 "$fx/state/ask-codex/usage.tsv" | cut -f11)"
+done
+printf '1行目\n- 2行目\n' >"$fx/prompt.md"
+RUN_STDIN="$fx/prompt.md" run "$fx/plain" -t review -
+passed "-t と、標準入力の頼みごと"
+check "-t と、標準入力の頼みごと: 決まりの後ろに、全部が続く" "$(cat "$types/review.md" "$fx/prompt.md")" "$(cat "$fx/stdin")"
+run "$fx/plain" -t review -r "$sid" "続き"
+check "-t と -r: プロンプトは標準入力から" "$sid -- - " "$(argv | sed 's/.* resume //')"
+run "$fx/plain" "x"
+check "-t なし: 何も足さない" "x " "$(argv | sed 's/.* -- //')"
+check "-t なし: 型の欄は none" "none" "$(tail -1 "$fx/state/ask-codex/usage.tsv" | cut -f11)"
+# 型の付いた呼び出しはパイプで渡す。codex の失敗が、パイプの手前の成功に隠れないこと
+FAKE_MODE=fail run "$fx/plain" -t review "x"
+check "-t で codex が失敗: 終了コードをそのまま返す" 3 "$RC"
+rm -f "$fx/tmp"/*
+
+refused() { # refused <説明> <理由の文>
+  check "$1: 終了コード" 2 "$RC"
+  check "$1: codex を呼ばない" 0 "$(called)"
+  has "$1: 理由を言う" "$2" "$ERR"
+}
+printf 'secret\n' >"$fx/outside.md"
+for bad in nosuch "" "../SKILL" "$fx/outside" "review.md"; do
+  run "$fx/plain" -t "$bad" "x"
+  refused "-t に無い型 [${bad}]" "型が無い"
+done
+run "$fx/repo" -w -t review -C "$fx/repo" "x"
+refused "-t と -w" "一緒に使えない"
+run "$fx/plain" -t review -
+refused "-t で、頼みごとが空" "プロンプトが空"
+
+# --- 使用量の記録。流したコマンドの数も残す（終わったものだけを数える。偽の codex は2つ流す）
+rm -f "$fx/state/ask-codex/usage.tsv"
+run "$fx/plain" "x"
+has "コマンドの数を出す" "コマンド 2 回" "$ERR"
+check "記録の見出しと行の、列の数が同じ" "12 12" "$(awk -F'\t' '{ printf "%s%s", sep, NF; sep = " " }' "$fx/state/ask-codex/usage.tsv")"
+check "コマンドの数を、commands の列に残す" "commands 2" "$(cut -f12 "$fx/state/ask-codex/usage.tsv" | tr '\n' ' ' | sed 's/ $//')"
 
 # --- 失敗の扱い
 FAKE_MODE=empty run "$fx/plain" "x"

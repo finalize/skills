@@ -1,5 +1,6 @@
 #!/bin/sh
 # 偽の codex。モデルは呼ばない。引数と標準入力の様子を FAKE_LOG に残し、環境変数に従って振る舞う。
+#   標準入力の中身は、FAKE_STDIN があれば、そのファイルに残す。
 #   [-p <名前>] mcp list --json : MCP の一覧を返す。FAKE_MCP_RC で終了コード
 #       -p を付けたとき   FAKE_MCP_JSON（プロファイルを重ねた見え方。既定は []）
 #       -p が無いとき     FAKE_MCP_BASE_JSON（土台の設定だけの見え方。無ければ FAKE_MCP_JSON と同じ）
@@ -44,7 +45,7 @@ fi
     i=$((i + 1))
     printf 'argv[%d]=%s\n' "$i" "$a"
   done
-  if [ -t 0 ]; then echo "stdin=tty"; else printf 'stdin_bytes=%s\n' "$(cat | wc -c | tr -d ' ')"; fi
+  if [ -t 0 ]; then echo "stdin=tty"; else printf 'stdin_bytes=%s\n' "$(tee "${FAKE_STDIN:-/dev/null}" | wc -c | tr -d ' ')"; fi
 } >>"$log"
 
 # オプションとして読むのは、-- の前まで。-- の後ろはプロンプト（同じ形の文字列があっても、設定の上書きやオプションではない）
@@ -97,6 +98,12 @@ fi
 case ${FAKE_MODE:-ok} in
   ok)
     printf '{"type":"thread.started","thread_id":"%s"}\n' "$thread"
+    # 流したコマンド2つ（始まりと終わりのイベントが1つずつ出る）と、途中の文1つ。形は本物の記録から（2026-12-12、codex-cli 0.177.3）
+    for i in 1 2; do
+      printf '{"type":"item.started","item":{"id":"c%s","type":"command_execution","command":"ls","status":"in_progress"}}\n' "$i"
+      printf '{"type":"item.completed","item":{"id":"c%s","type":"command_execution","command":"ls","exit_code":0,"status":"completed"}}\n' "$i"
+    done
+    printf '{"type":"item.completed","item":{"id":"m1","type":"agent_message","text":"working"}}\n'
     printf '{"type":"turn.completed","usage":{"input_tokens":1200,"cached_input_tokens":800,"output_tokens":90,"reasoning_output_tokens":40}}\n'
     printf '%s' "$answer" >"$out"
     ;;

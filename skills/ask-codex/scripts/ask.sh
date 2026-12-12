@@ -1,14 +1,15 @@
 #!/bin/sh
 # Claude Code から Codex に1回聞いて、最終回答だけを標準出力に返す。
-# 使い方: ask.sh [-e 努力度] [-w] [-C ディレクトリ] [-k] [-r セッション] [-S スキーマ] [プロンプト]
+# 使い方: ask.sh [-e 努力度] [-w] [-C ディレクトリ] [-k] [-r セッション] [-S スキーマ] [-t 型] [プロンプト]
 #   -e  model_reasoning_effort を上書き (low|medium|high|xhigh|max)。既定はプロファイルの xhigh
 #   -w  作業ディレクトリに書ける権限 (プロファイルの claude-write) で実行する。省略時は読むだけ (claude-read)
 #   -C  作業ディレクトリ。既定は現在地
 #   -k  セッションを残す (あとで続けるとき)。続け方を標準エラーに出す
 #   -r  -k で残したセッションを続ける。渡すのは、続け方に出た名前 (UUID)。-e・-w・-C は引き継がないので、付け直す
 #   -S  最終回答の形を JSON Schema で縛る。名前 (objections・report) か、ファイルの場所
+#   -t  頼む仕事の型 (review・tests)。types/ の決まり (どこまでやるか、どこまで読むか) を、プロンプトの前に付ける。読むだけなので -w とは使えない
 #   プロンプトを省略するか - を渡すと、標準入力から読む。オプションはプロンプトの前に書く (後ろの引数は受け付けない)
-# 終わると、Codex が使ったトークンを標準エラーに1行出し、
+# 終わると、Codex が使ったトークンと、流したコマンドの数を標準エラーに1行出し、
 # ${XDG_STATE_HOME:-~/.local/state}/ask-codex/usage.tsv に1行足す (失敗したときも)。
 # 記録に失敗しても、回答と終了コードは変えない。
 set -eu
@@ -16,7 +17,7 @@ set -eu
 set -f
 umask 077
 
-usage() { sed -n '3,10p' "$0" >&2; }
+usage() { sed -n '3,11p' "$0" >&2; }
 
 effort=""
 perm="claude-read"
@@ -24,8 +25,10 @@ dir="."
 keep=""
 resume=""
 schema=""
-while getopts "e:wC:kr:S:" opt; do
+type=""
+while getopts "e:wC:kr:S:t:" opt; do
   case $opt in
+    t) type=${OPTARG:-(空)} ;;
     S) schema=$OPTARG ;;
     e) effort=$OPTARG ;;
     w) perm="claude-write" ;;
@@ -86,6 +89,27 @@ if [ -n "$schema" ]; then
     exit 2
   fi
   schema="$(CDPATH='' cd -- "$(dirname -- "$schema")" && pwd -P)/$(basename -- "$schema")"
+fi
+type_file=""
+if [ -n "$type" ]; then
+  type_file="$skill_dir/types/$type.md"
+  # 名前だけを受ける。場所は渡せない (どこかのファイルの中身を、そのまま Codex に送らない)
+  case $type in */*) type_file="" ;; esac
+  if [ -z "$type_file" ] || [ ! -f "$type_file" ]; then
+    printf '%s\n' "型が無い: $type (review か tests)" >&2
+    exit 2
+  fi
+  # 型の決まりは「ファイルは変えない」。書く権限と一緒に渡されたら、どちらのつもりか分からない
+  if [ "$perm" = "claude-write" ]; then
+    echo "-t と -w は一緒に使えない (型の仕事は、読むだけ)" >&2
+    exit 2
+  fi
+  # 頼みごとが空のまま型の決まりだけを送ると、Codex は範囲を自分で決めて走る
+  if [ "$prompt" = "-" ]; then prompt=$(cat); fi
+  if [ -z "$prompt" ]; then
+    echo "プロンプトが空 (-t の型の後ろに付ける、頼みごとが無い)" >&2
+    exit 2
+  fi
 fi
 for tool in codex jq; do
   if ! command -v "$tool" >/dev/null 2>&1; then
@@ -430,7 +454,10 @@ status=0
 # プロンプトは、必ず -- の後ろで渡す。- で始まるプロンプトを、codex がオプションとして読まないようにする。
 # -- が無いと、resume <セッション> --last は「直前のセッションを続け、<セッション> をプロンプトにする」と読まれた
 # (2026-11-22、codex-cli 0.164.0)
-if [ "$prompt" = "-" ]; then
+if [ -n "$type_file" ]; then
+  # 型の決まりは、プロンプトの前に付ける。パイプの終了コードは、最後の codex のもの
+  { cat "$type_file" && printf '%s\n' "$prompt"; } | codex "$@" -- - >"$events" 2>"$log" || status=$?
+elif [ "$prompt" = "-" ]; then
   codex "$@" -- - >"$events" 2>"$log" || status=$?
 else
   codex "$@" -- "$prompt" >"$events" 2>"$log" </dev/null || status=$?
@@ -439,24 +466,27 @@ seconds=$(($(date +%s) - start))
 
 # 使ったトークンを数えて、出して、記録する。ここで何が失敗しても、回答と終了コードは変えない
 record_usage() {
-  # turn.completed の usage を足す。1つも無ければ (途中で落ちた、イベントが壊れている) 数は不明
+  # turn.completed の usage を足す。1つも無ければ (途中で落ちた、イベントが壊れている) 数は不明。
+  # 費用は、往復の回数とそれまでに読んだ量で決まるので、流したコマンドの数も数える (膨らんだ回を後から見分ける)
   line=$(jq -Rrn '
     def n: if type == "number" then . else 0 end;
-    [inputs | fromjson? | select(type == "object" and .type == "turn.completed") | (.usage // {})]
-    | [ length,
+    [inputs | fromjson? | select(type == "object")]
+    | ([.[] | select(.type == "item.completed" and .item.type? == "command_execution")] | length) as $commands
+    | [.[] | select(.type == "turn.completed") | (.usage // {})]
+    | [ length, $commands,
         (map(.input_tokens | n) | add // 0),
         (map(.cached_input_tokens | n) | add // 0),
         (map(.output_tokens | n) | add // 0),
         (map(.reasoning_output_tokens | n) | add // 0) ]
     | map(tostring) | join(" ")' "$events" 2>/dev/null) || line=""
-  turns=0 input="" cached="" output="" reasoning=""
+  turns=0 commands="" input="" cached="" output="" reasoning=""
   if [ -n "$line" ]; then
-    read -r turns input cached output reasoning <<EOF
+    read -r turns commands input cached output reasoning <<EOF
 $line
 EOF
   fi
   if [ "${turns:-0}" -gt 0 ] 2>/dev/null; then
-    echo "[ask-codex] トークン: 入力 $input (うちキャッシュ $cached)、出力 $output (うち推論 $reasoning)、${seconds} 秒" >&2
+    echo "[ask-codex] トークン: 入力 $input (うちキャッシュ $cached)、出力 $output (うち推論 $reasoning)、コマンド $commands 回、${seconds} 秒" >&2
   else
     input="" cached="" output="" reasoning=""
     echo "[ask-codex] トークン: 数えられない (完了したターンの記録が無い)、${seconds} 秒" >&2
@@ -465,10 +495,10 @@ EOF
   tsv="$state/usage.tsv"
   if ! {
     mkdir -p "$state" &&
-      { [ -s "$tsv" ] || printf 'time\tdir\tpermissions\teffort\tstatus\tseconds\tinput\tcached_input\toutput\treasoning_output\n' >>"$tsv"; } &&
-      printf '%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\n' \
+      { [ -s "$tsv" ] || printf 'time\tdir\tpermissions\teffort\tstatus\tseconds\tinput\tcached_input\toutput\treasoning_output\ttype\tcommands\n' >>"$tsv"; } &&
+      printf '%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\n' \
         "$(date '+%Y-%m-%dT%H:%M:%S%z')" "$abs_dir" "$perm" "${effort:-default}" "$status" "$seconds" \
-        "$input" "$cached" "$output" "$reasoning" >>"$tsv"
+        "$input" "$cached" "$output" "$reasoning" "${type:-none}" "$commands" >>"$tsv"
   } 2>/dev/null; then
     echo "[ask-codex] トークンを $tsv に記録できなかった" >&2
   fi
