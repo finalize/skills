@@ -92,11 +92,20 @@ if [ -n "$schema" ]; then
 fi
 type_file=""
 if [ -n "$type" ]; then
-  type_file="$skill_dir/types/$type.md"
-  # 名前だけを受ける。場所は渡せない (どこかのファイルの中身を、そのまま Codex に送らない)
-  case $type in */*) type_file="" ;; esac
-  if [ -z "$type_file" ] || [ ! -f "$type_file" ]; then
+  # 名前だけを受け、あるものと文字どおりに比べる。場所は渡せない (どこかのファイルの中身を、そのまま Codex に送らない)。
+  # -f で見ると、大文字と小文字を区別しないファイルシステムでは REVIEW も通り、記録の型が割れる
+  set +f
+  for f in "$skill_dir"/types/*.md; do
+    if [ "$f" = "$skill_dir/types/$type.md" ]; then type_file=$f; fi
+  done
+  set -f
+  if [ -z "$type_file" ]; then
     printf '%s\n' "型が無い: $type (review か tests)" >&2
+    exit 2
+  fi
+  # 読めないまま渡すと、決まりも頼みごとも無しで Codex が走り、パイプなので失敗も見えない
+  if [ ! -r "$type_file" ] || [ ! -s "$type_file" ]; then
+    echo "型の決まりを読めない (空か、読む権限が無い): $type_file" >&2
     exit 2
   fi
   # 型の決まりは「ファイルは変えない」。書く権限と一緒に渡されたら、どちらのつもりか分からない
@@ -105,11 +114,18 @@ if [ -n "$type" ]; then
     exit 2
   fi
   # 頼みごとが空のまま型の決まりだけを送ると、Codex は範囲を自分で決めて走る
-  if [ "$prompt" = "-" ]; then prompt=$(cat); fi
-  if [ -z "$prompt" ]; then
-    echo "プロンプトが空 (-t の型の後ろに付ける、頼みごとが無い)" >&2
-    exit 2
+  if [ $# -eq 1 ] && [ -z "$1" ]; then
+    prompt="" # 上で - に替わっている。空の引数は「標準入力から」ではない
+  elif [ "$prompt" = "-" ]; then
+    prompt=$(cat)
   fi
+  case $prompt in
+    *[![:space:]]*) ;;
+    *)
+      echo "プロンプトが空 (-t の型の後ろに付ける、頼みごとが無い)" >&2
+      exit 2
+      ;;
+  esac
 fi
 for tool in codex jq; do
   if ! command -v "$tool" >/dev/null 2>&1; then
@@ -409,6 +425,10 @@ if [ -f "$base" ]; then
   fi
 fi
 
+# Rex のペインの中から呼ぶと、Codex の側の Rex のフックが「セッションの名前を変えて」と案内し、Codex が従って道具を1回使う。
+# どのペインかを伝えなければ、フックは何も出さない。ほかのフックはそのまま効く (2026-12-13)
+unset REX_BLOCK REX_SERVER REX_SESSION
+
 # 4) MCP。Codex から見える MCP を全部切る。プロファイルに名前で書くと、その MCP が無い環境では
 #    「invalid transport」で落ちるので、呼び出しのたびに一覧を取って、あるものだけ切る。
 #    一覧は、exec と同じプロファイルを付けて取る。付けないと、プロファイルが切ったプラグインの MCP も一覧に出て、
@@ -449,10 +469,6 @@ if [ -n "$schema" ]; then set -- "$@" --output-schema "$schema"; fi
 if [ -n "$type_file" ]; then set -- "$@" -c "skills.include_instructions=false"; fi
 # 続きも、ここまでと同じ検査と同じ指定 (プロファイル、権限、MCP を切る) で呼ぶ。resume の後ろは、セッションとプロンプトだけ
 if [ -n "$resume" ]; then set -- "$@" resume "$resume"; fi
-
-# Rex のペインの中から呼ぶと、Codex の側の Rex のフックが「セッションの名前を変えて」と案内し、Codex が従って道具を1回使う。
-# どのペインかを伝えなければ、フックは何も出さない。ほかのフックはそのまま効く (2026-12-13)
-unset REX_BLOCK REX_SERVER REX_SESSION
 
 start=$(date +%s)
 status=0
@@ -498,21 +514,22 @@ EOF
     echo "[ask-codex] トークン${total}: 入力 $input (うちキャッシュ $cached)、出力 $output (うち推論 $reasoning)、コマンド $commands 回、${seconds} 秒" >&2
   else
     input="" cached="" output="" reasoning=""
-    echo "[ask-codex] トークン: 数えられない (完了したターンの記録が無い)、${seconds} 秒" >&2
+    echo "[ask-codex] トークン: 数えられない (完了したターンの記録が無い)、コマンド ${commands:-?} 回、${seconds} 秒" >&2
   fi
+  # セッションの名前。-r の回の累計から前の回を引けるように、記録にも残す
+  thread=$(jq -Rrn '[inputs | fromjson? | select(type == "object" and .type == "thread.started") | .thread_id] | first // empty' "$events" 2>/dev/null) || thread=""
   state="${XDG_STATE_HOME:-${HOME:-}/.local/state}/ask-codex"
   tsv="$state/usage.tsv"
   if ! {
     mkdir -p "$state" &&
-      { [ -s "$tsv" ] || printf 'time\tdir\tpermissions\teffort\tstatus\tseconds\tinput\tcached_input\toutput\treasoning_output\ttype\tcommands\tresumed\n' >>"$tsv"; } &&
-      printf '%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\n' \
+      { [ -s "$tsv" ] || printf 'time\tdir\tpermissions\teffort\tstatus\tseconds\tinput\tcached_input\toutput\treasoning_output\ttype\tcommands\tresumed\tsession\n' >>"$tsv"; } &&
+      printf '%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\n' \
         "$(date '+%Y-%m-%dT%H:%M:%S%z')" "$abs_dir" "$perm" "${effort:-default}" "$status" "$seconds" \
-        "$input" "$cached" "$output" "$reasoning" "${type:-none}" "$commands" "$resumed" >>"$tsv"
+        "$input" "$cached" "$output" "$reasoning" "${type:-none}" "$commands" "$resumed" "$thread" >>"$tsv"
   } 2>/dev/null; then
     echo "[ask-codex] トークンを $tsv に記録できなかった" >&2
   fi
   if [ -n "$keep" ]; then
-    thread=$(jq -Rrn '[inputs | fromjson? | select(type == "object" and .type == "thread.started") | .thread_id] | first // empty' "$events" 2>/dev/null) || thread=""
     # 名前は、codex が返したものを出す (続きの呼び出しも、thread.started に同じ名前を出す)。
     # セッションが始まらずに落ちたとき (渡したセッションが無い、など) は、名前が無いので案内しない。
     # 始まった後で落ちたときは、そのセッションは残っているので案内する
@@ -520,6 +537,7 @@ EOF
       # 続け方は、この ask.sh の -r で案内する。codex exec resume を直接呼ぶと、MCP を切る指定が付かず、上の検査も通らない
       w=""
       if [ "$perm" = "claude-write" ]; then w=" -w"; fi
+      if [ -n "$type" ]; then w=" -t $type"; fi # -w とは一緒に使えない
       printf '%s\n' "[ask-codex] 続けるとき: \"$skill_dir/scripts/ask.sh\" -r $thread$w -C \"$abs_dir\" \"<プロンプト>\"" >&2
     fi
   fi

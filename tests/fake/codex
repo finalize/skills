@@ -12,6 +12,8 @@
 #   codex mcp list --json は、プロファイルが切ったプラグインの MCP（cua_repl）も返す。codex -p claude mcp list --json は返さない。
 #   codex exec -p claude -c mcp_servers.cua_repl.enabled=false は「invalid transport in `mcp_servers.cua_repl`」で落ちる。
 log=${FAKE_LOG:-/dev/null}
+# 届いた REX_ の環境変数の名前を残す（mcp list でも exec でも）
+rex_names() { env | cut -d= -f1 | grep '^REX_' | sort | tr '\n' ' '; }
 
 # サブコマンドの前の -p <名前> を読み飛ばして、サブコマンドを見る
 profile="" sub="" sub2="" prev=""
@@ -30,6 +32,7 @@ done
 
 if [ "$sub" = "mcp" ] && [ "$sub2" = "list" ]; then
   echo "--- mcp list (cwd=$(pwd -P))" >>"$log"
+  echo "mcp_env=$(rex_names)" >>"$log"
   if [ -n "$profile" ]; then
     printf '%s\n' "${FAKE_MCP_JSON:-[]}"
   else
@@ -45,7 +48,7 @@ fi
     i=$((i + 1))
     printf 'argv[%d]=%s\n' "$i" "$a"
   done
-  printf 'env=%s\n' "$(env | cut -d= -f1 | grep '^REX_' | sort | tr '\n' ' ')"
+  echo "env=$(rex_names)"
   if [ -t 0 ]; then echo "stdin=tty"; else printf 'stdin_bytes=%s\n' "$(tee "${FAKE_STDIN:-/dev/null}" | wc -c | tr -d ' ')"; fi
 } >>"$log"
 
@@ -99,11 +102,12 @@ fi
 case ${FAKE_MODE:-ok} in
   ok)
     printf '{"type":"thread.started","thread_id":"%s"}\n' "$thread"
-    # 流したコマンド2つ（始まりと終わりのイベントが1つずつ出る）と、途中の文1つ。形は本物の記録から（2026-12-12、codex-cli 0.177.3）
+    # 終わったコマンド2つと、始まっただけのコマンド1つと、途中の文1つ。形は本物の記録から（2026-12-12、codex-cli 0.177.3）
     for i in 1 2; do
       printf '{"type":"item.started","item":{"id":"c%s","type":"command_execution","command":"ls","status":"in_progress"}}\n' "$i"
       printf '{"type":"item.completed","item":{"id":"c%s","type":"command_execution","command":"ls","exit_code":0,"status":"completed"}}\n' "$i"
     done
+    printf '{"type":"item.started","item":{"id":"c3","type":"command_execution","command":"ls","status":"in_progress"}}\n'
     printf '{"type":"item.completed","item":{"id":"m1","type":"agent_message","text":"working"}}\n'
     printf '{"type":"turn.completed","usage":{"input_tokens":1200,"cached_input_tokens":800,"output_tokens":90,"reasoning_output_tokens":40}}\n'
     printf '%s' "$answer" >"$out"
@@ -111,6 +115,12 @@ case ${FAKE_MODE:-ok} in
   empty)
     printf '{"type":"thread.started","thread_id":"%s"}\n' "$thread"
     printf '{"type":"turn.failed","error":{"message":"stream disconnected"}}\n'
+    ;;
+  late) # コマンドを1つ終えた後で落ちる
+    printf '{"type":"thread.started","thread_id":"%s"}\n' "$thread"
+    printf '{"type":"item.completed","item":{"id":"c1","type":"command_execution","command":"ls","exit_code":0,"status":"completed"}}\n'
+    printf '{"type":"turn.failed","error":{"message":"stream disconnected"}}\n'
+    exit 4
     ;;
   fail)
     echo "fake codex: boom" >&2
