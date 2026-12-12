@@ -450,6 +450,10 @@ if [ -n "$type_file" ]; then set -- "$@" -c "skills.include_instructions=false";
 # 続きも、ここまでと同じ検査と同じ指定 (プロファイル、権限、MCP を切る) で呼ぶ。resume の後ろは、セッションとプロンプトだけ
 if [ -n "$resume" ]; then set -- "$@" resume "$resume"; fi
 
+# Rex のペインの中から呼ぶと、Codex の側の Rex のフックが「セッションの名前を変えて」と案内し、Codex が従って道具を1回使う。
+# どのペインかを伝えなければ、フックは何も出さない。ほかのフックはそのまま効く (2026-12-13)
+unset REX_BLOCK REX_SERVER REX_SESSION
+
 start=$(date +%s)
 status=0
 # プロンプトを引数で渡すとき、標準入力が開いたままだと codex は EOF を待って止まる。
@@ -481,6 +485,9 @@ record_usage() {
         (map(.output_tokens | n) | add // 0),
         (map(.reasoning_output_tokens | n) | add // 0) ]
     | map(tostring) | join(" ")' "$events" 2>/dev/null) || line=""
+  # 続きの回に codex が返すトークンは、そのセッションの最初からの累計 (2026-12-13、codex-cli 0.177.3)
+  resumed=no total=""
+  if [ -n "$resume" ]; then resumed=yes total=" (このセッションの累計)"; fi
   turns=0 commands="" input="" cached="" output="" reasoning=""
   if [ -n "$line" ]; then
     read -r turns commands input cached output reasoning <<EOF
@@ -488,7 +495,7 @@ $line
 EOF
   fi
   if [ "${turns:-0}" -gt 0 ] 2>/dev/null; then
-    echo "[ask-codex] トークン: 入力 $input (うちキャッシュ $cached)、出力 $output (うち推論 $reasoning)、コマンド $commands 回、${seconds} 秒" >&2
+    echo "[ask-codex] トークン${total}: 入力 $input (うちキャッシュ $cached)、出力 $output (うち推論 $reasoning)、コマンド $commands 回、${seconds} 秒" >&2
   else
     input="" cached="" output="" reasoning=""
     echo "[ask-codex] トークン: 数えられない (完了したターンの記録が無い)、${seconds} 秒" >&2
@@ -497,10 +504,10 @@ EOF
   tsv="$state/usage.tsv"
   if ! {
     mkdir -p "$state" &&
-      { [ -s "$tsv" ] || printf 'time\tdir\tpermissions\teffort\tstatus\tseconds\tinput\tcached_input\toutput\treasoning_output\ttype\tcommands\n' >>"$tsv"; } &&
-      printf '%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\n' \
+      { [ -s "$tsv" ] || printf 'time\tdir\tpermissions\teffort\tstatus\tseconds\tinput\tcached_input\toutput\treasoning_output\ttype\tcommands\tresumed\n' >>"$tsv"; } &&
+      printf '%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\n' \
         "$(date '+%Y-%m-%dT%H:%M:%S%z')" "$abs_dir" "$perm" "${effort:-default}" "$status" "$seconds" \
-        "$input" "$cached" "$output" "$reasoning" "${type:-none}" "$commands" >>"$tsv"
+        "$input" "$cached" "$output" "$reasoning" "${type:-none}" "$commands" "$resumed" >>"$tsv"
   } 2>/dev/null; then
     echo "[ask-codex] トークンを $tsv に記録できなかった" >&2
   fi

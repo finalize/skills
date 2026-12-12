@@ -45,6 +45,7 @@ fi
     i=$((i + 1))
     printf 'argv[%d]=%s\n' "$i" "$a"
   done
+  printf 'env=%s\n' "$(env | cut -d= -f1 | grep '^REX_' | sort | tr '\n' ' ')"
   if [ -t 0 ]; then echo "stdin=tty"; else printf 'stdin_bytes=%s\n' "$(tee "${FAKE_STDIN:-/dev/null}" | wc -c | tr -d ' ')"; fi
 } >>"$log"
 

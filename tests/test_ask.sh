@@ -23,6 +23,7 @@ mkdir -p "$fx/repo/a/b/c"
 # run <現在地> <ask.sh の引数...> : 結果は RC・OUT・ERR。
 #   FAKE_MODE・FAKE_SESSIONS・FAKE_MCP_JSON・FAKE_MCP_BASE_JSON・FAKE_MCP_RC は呼ぶ前に置く。
 #   RUN_STDIN を置くと、そのファイルを標準入力にする（既定は空）。codex が受けた標準入力は $fx/stdin に残る。
+#   RUN_ENV に「名前=値」を空白区切りで置くと、ask.sh の環境変数に足す。codex に届いた REX_ の名前は、fake.log の env= の行に残る
 #   RUN_CODEX_HOME を置くと、CODEX_HOME をそこに向ける（既定は fixture の ~/.codex）
 run() {
   local cwd=$1
@@ -31,7 +32,7 @@ run() {
   OUT=$(cd "$cwd" && env -i PATH="$tools" HOME="$home" CODEX_HOME="${RUN_CODEX_HOME:-$ch}" XDG_STATE_HOME="$fx/state" \
     FAKE_TMP="$fx/tmp" FAKE_LOG="$fx/fake.log" FAKE_STDIN="$fx/stdin" FAKE_MODE="${FAKE_MODE:-ok}" FAKE_SESSIONS="${FAKE_SESSIONS:-}" \
     FAKE_MCP_JSON="${FAKE_MCP_JSON:-[]}" FAKE_MCP_BASE_JSON="${FAKE_MCP_BASE_JSON:-}" FAKE_MCP_RC="${FAKE_MCP_RC:-0}" \
-    /bin/sh "$ASK" "$@" 2>"$fx/err" <"${RUN_STDIN:-/dev/null}")
+    ${RUN_ENV:-} /bin/sh "$ASK" "$@" 2>"$fx/err" <"${RUN_STDIN:-/dev/null}")
   RC=$?
   ERR=$(cat "$fx/err")
 }
@@ -292,12 +293,26 @@ refused "-t と -w" "一緒に使えない"
 run "$fx/plain" -t review -
 refused "-t で、頼みごとが空" "プロンプトが空"
 
+# --- Rex のペインの中から呼んだとき。届くと、Rex のフックが「セッションの名前を変えて」と案内し、codex が従って道具を1回使う。
+# 道具を1回使うと全部を読み直すので、それだけで入力がほぼ倍になった（2026-12-13、5.1万が10.3万トークン）
+for how in "x" "-t review x" "-r $sid x"; do
+  # shellcheck disable=SC2086 # 引数に分ける
+  RUN_ENV="REX_BLOCK=block:1 REX_SERVER=unix:///s REX_SESSION=s REX_BIN_DIR=/b" run "$fx/plain" $how
+  passed "Rex の中から（${how}）"
+  check "Rex の中から（${how}）: どのペインかを codex に伝えない" "env=REX_BIN_DIR " "$(grep '^env=' "$fx/fake.log" | tail -1)"
+done
+
 # --- 使用量の記録。流したコマンドの数も残す（終わったものだけを数える。偽の codex は2つ流す）
 rm -f "$fx/state/ask-codex/usage.tsv"
 run "$fx/plain" "x"
 has "コマンドの数を出す" "コマンド 2 回" "$ERR"
-check "記録の見出しと行の、列の数が同じ" "12 12" "$(awk -F'\t' '{ printf "%s%s", sep, NF; sep = " " }' "$fx/state/ask-codex/usage.tsv")"
+check "記録の見出しと行の、列の数が同じ" "13 13" "$(awk -F'\t' '{ printf "%s%s", sep, NF; sep = " " }' "$fx/state/ask-codex/usage.tsv")"
 check "コマンドの数を、commands の列に残す" "commands 2" "$(cut -f12 "$fx/state/ask-codex/usage.tsv" | tr '\n' ' ' | sed 's/ $//')"
+lacks "新しいセッション: 累計とは言わない" "累計" "$ERR"
+# 続きの回に codex が返すトークンは、そのセッションの累計。見分けが付かないと、足したときに前の回を二重に数える
+run "$fx/plain" -r "$sid" "x"
+has "-r: トークンは累計だと言う" "このセッションの累計" "$ERR"
+check "-r の回を、resumed の列で見分ける" "resumed no yes" "$(cut -f13 "$fx/state/ask-codex/usage.tsv" | tr '\n' ' ' | sed 's/ $//')"
 
 # --- 失敗の扱い
 FAKE_MODE=empty run "$fx/plain" "x"
