@@ -6,19 +6,17 @@
 
 ### 設計の判断
 
+選んだほうと理由は、名前に書く。
+
 ```swift
-// ここが設計の判断。朝いちばんに開いたとき、昨日まで続いていた分を
-// 0 と出すと「途切れた」と見えるが、実際にはまだ途切れていない。
-check("今日まだ・昨日はやった", streak(days: [yesterday], asOf: today), 1)
-// 実際に途切れるのは、昨日もやっていないとき。
-check("一昨日で止まっている", streak(days: [twoDaysAgo], asOf: today), 0)
+check("今日まだやっていなくても、昨日やっていれば続いている（0 と出すと、途切れたと見える）", streak(days: [yesterday], asOf: today), 1)
+check("昨日もやっていなければ途切れる", streak(days: [twoDaysAgo], asOf: today), 0)
 ```
 
 ### 外部仕様は出典の参照値
 
 ```ts
-test("RFC 4648 のテストベクタと一致する", () => {
-  // https://www.rfc-editor.org/rfc/rfc4648#section-10
+test("RFC 4648 の 10 節のテストベクタと一致する", () => {
   expect(base64("foobar")).toBe("Zm9vYmFy");
   expect(base64("fooba")).toBe("Zm9vYmE=");
 });
@@ -26,9 +24,10 @@ test("RFC 4648 のテストベクタと一致する", () => {
 
 ### 実際に壊れた入力
 
+いつ・どこで壊れたかは、コミットか PR に書く。
+
 ```ts
-// 実例: 2026-03-31 23:59 の予定が翌月の一覧に混ざっていた
-test("月末ぎりぎりの予定は当月に入る", () => {
+test("月末の 23:59 の予定は、翌月でなく当月に入る", () => {
   expect(monthOf(at(2026, 3, 31, 23, 59))).toBe("2026-03");
 });
 ```
@@ -47,9 +46,9 @@ tests := []struct{ name string; cancelled, shipped bool; want Status }{
 
 ```go
 srv := httptest.NewServer(handler)
-url := srv.URL
-srv.Close() // 閉じた先に撃つ
-sum := run(url)
+closedURL := srv.URL
+srv.Close()
+sum := run(closedURL)
 if len(sum.Latencies) != 0 {
 	t.Errorf("失敗した分の遅延は積まない: %d", len(sum.Latencies))
 }
@@ -58,9 +57,8 @@ if len(sum.Latencies) != 0 {
 ### 保存形式はファイルの中身を読む
 
 ```swift
-// cat して確かめられることを利点にしているので、秒数の小数で書かれていないことを押さえる。
 let text = try String(contentsOf: file, encoding: .utf8)
-check("日時が ISO 8601 で書かれている", text.contains("2026-04-01T"), true)
+check("日時が、cat で読める ISO 8601 で書かれている（秒数の小数ではない）", text.contains("2026-04-01T"), true)
 ```
 
 ### 実装を写せない形（性質）
@@ -105,7 +103,7 @@ case got < 2: t.Errorf("同時に走った最大 = %d, 並行に撃てていな�
 ### 書かないテストの実例
 
 - `fetch` を差し替えて `mock.calls[0]` の body を `toEqual` するのは実装の写し。残すなら
-  「このヘッダが無いと 400 が返る」のように**無いと何が起きるか**をコメントに書く。書けないなら消す
+  「このヘッダが無いと 400 が返る」のように**無いと何が起きるか**をテストの名前に書く。書けないなら消す
 - 週の始まりは地域で変わる。「どの曜日から」ではなく
   `zip(grid, grid.dropFirst()).allSatisfy { $0.day + 1 == $1.day }` で「揃っているか」を見る
 - 「速くて信頼できる」は本物の時計では両立しない（Go blog, synctest）
@@ -141,14 +139,13 @@ static func check(_ name: String, _ events: [Event], expect: [Side]) {
 }
 check("左⌘ 単独押し", [flags(CMD | LCMD), flags(0)], expect: [.left])
 check("⌘C", [flags(CMD | LCMD), keyDown(CMD | LCMD), flags(0)], expect: [])
-// 状態が持ち越されていないか
-check("⌘C の直後に 左⌘ 単独", [flags(CMD | LCMD), keyDown(CMD | LCMD), flags(0), flags(CMD | LCMD), flags(0)], expect: [.left])
+check("⌘C の直後の 左⌘ 単独（⌘C の状態を持ち越さない）", [flags(CMD | LCMD), keyDown(CMD | LCMD), flags(0), flags(CMD | LCMD), flags(0)], expect: [.left])
 ```
 
 種を渡せない乱数（Swift の `SystemRandomNumberGenerator` など）は同じ問題を2度作れない。テスト側に置く。
 
 ```swift
-struct SeededGenerator: RandomNumberGenerator {   // splitmix64
+struct SplitMix64: RandomNumberGenerator {
     var state: UInt64
     init(seed: UInt64) { state = seed }
     mutating func next() -> UInt64 {
