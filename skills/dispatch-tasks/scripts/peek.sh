@@ -34,12 +34,13 @@ gone() {
 
 # 確認の画面かどうか。見るのは画面の下の方だけ。
 # 子の出力の本文に「Do you want …」とあっても、下に番号つきの選択肢が出ていなければ確認の画面ではない
-# （文言は Claude Code 2.1.330 のバイナリの文字列から。本物の確認の画面では確かめていない）
 is_prompt() {
   local tail_part
   tail_part=$(grep -v '^[[:space:]]*$' <<<"$1" | tail -n 25 || true)
-  # フォルダの信頼・モデルの切り替え・選択肢の画面
-  if grep -qE 'trust the files|trust this folder|Switch model\?|Enter to confirm|Enter to select' <<<"$tail_part"; then return 0; fi
+  # 確認の画面は、いちばん下に押せるキーの案内を出す（2.1.354 の、フォルダの信頼・質問・許可の本物の画面で確かめた）
+  if grep -qi 'esc to cancel' <<<"$(tail -n 3 <<<"$tail_part")"; then return 0; fi
+  # モデルの切り替えの画面（文言はバイナリの文字列から。本物では確かめていない）
+  if grep -q 'Switch model?' <<<"$tail_part"; then return 0; fi
   # 許可の画面は、問いの文と、番号つきの選択肢が組で出る
   if grep -q 'Do you want' <<<"$tail_part" &&
     grep -qE '^[[:space:]│]*(❯[[:space:]]*)?[0-9]+\.[[:space:]]+(Yes|No)' <<<"$tail_part"; then return 0; fi

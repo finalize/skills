@@ -26,15 +26,16 @@ run "$fx/good"
 check "決まりどおりなら 0" 0 "$RC"
 check "決まりどおりなら何も出さない" "" "$OUT"
 
-# --- effective-tests は、measured.md が無くても通す（出どころは reference.md）
-mkdir -p "$fx/exc/skills/effective-tests"
-printf -- '---\nname: effective-tests\ndescription: テストを書くとき。\n---\n' >"$fx/exc/skills/effective-tests/SKILL.md"
-run "$fx/exc"
-check "effective-tests は例外" "" "$OUT"
-mkdir -p "$fx/exc2/skills/write-tests"
-printf -- '---\nname: write-tests\ndescription: テストを書くとき。\n---\n' >"$fx/exc2/skills/write-tests/SKILL.md"
-run "$fx/exc2"
-has "ほかのスキルは measured.md が無いと止める" "write-tests: references/measured.md が無い" "$OUT"
+# --- 測った記録の置き場
+# （effective-tests は、2026-12-22 まで例外だった。例外はもう無い）
+for n in write-tests effective-tests; do
+  skill "$fx/nomeas" "$n"
+  mv "$fx/nomeas/skills/$n/references/measured.md" "$fx/nomeas/skills/$n/references/examples.md"
+done
+run "$fx/nomeas"
+for n in write-tests effective-tests; do
+  has "references/ があっても、measured.md が無いと止める [$n]" "$n: references/measured.md が無い" "$OUT"
+done
 check "止めたら 1" 1 "$RC"
 
 # --- 名前に自分の名前（実際にあった3つ）

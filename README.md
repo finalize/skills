@@ -43,7 +43,7 @@ Claude Code が前提のスキル（`ask-codex`・`dispatch-tasks`）には `.cl
 | 使うもの | 要るもの |
 |---|---|
 | どのスキルも | Claude Code。`install.sh` は bash で動く |
-| `ask-codex` | Codex の CLI（`codex`。ログイン済みであること）と `jq`。codex-cli 0.164.0 で確かめた |
+| `ask-codex` | Codex の CLI（`codex`。ログイン済みであること）と `jq`。codex-cli 0.177.3 で確かめた |
 | `dispatch-tasks` | Rex（`rex`）、`jq`、`git`。子が Codex を呼ぶので、`ask-codex` の前提も要る |
 
 スクリプトは macOS（bash 3.2 と BSD の道具）で動かしている。ほかの OS では確かめていない。
@@ -115,11 +115,11 @@ git pull --ff-only                               # main の作業ツリーで。
 | `make-verify-skill` | 画面や CLI の変更を「動いた」と言う前に、確かめる手段が無いとき。起動・診断・操作・証拠・後片付けの手順と機能の地図を、リポジトリごとのスキルとして作り、一度通してから渡す |
 | `fix-with-evidence` | 不具合や遅さを直すとき。利用者と同じ面で自分で再現し、動かして得た証拠で原因を絞り、同じ面で直ったのを見てから終える |
 | `prevent-repeated-mistakes` | 同じ指摘を二度したとき。メモや CLAUDE.md に足す前に、構造・型・lint やフック・テストの順で起きなくし、過去の実際の誤りで止まるのを確かめる |
-| `ask-codex` | Codex に別視点を頼むとき（差分レビュー、2回外したバグ、計画の穴探し、読む量の多い調査）。呼び出し用の `ask.sh` と、秘密の置き場と `docs/` の下の資料を読ませないプロファイルつき。Claude Code が前提 |
+| `ask-codex` | Codex に別視点を頼むとき（1つの作業につき、設計で1回、差分レビューで1回まで。原因調査や読む量の多い調査は、頼まれたときだけ）。呼び出し用の `ask.sh` と、秘密の置き場と `docs/` の下の資料を読ませないプロファイルつき。Claude Code が前提 |
 | `dispatch-tasks` | 複数のチケットを、司令塔のセッションから Rex の別々のセッションに割り振るとき。worktree・番号・起動・見張り・鍵のスクリプトと、指示文の雛形つき。Claude Code と Rex が前提 |
 
 出どころと、それぞれを測った記録（何が変わり、何が変わらなかったか。まだ確かめていないこと）は、
-各スキルの `references/measured.md` にある（`effective-tests` は `reference.md`）。ここには写さない。
+各スキルの `references/measured.md` にある。ここには写さない。
 
 ## 足すとき
 
