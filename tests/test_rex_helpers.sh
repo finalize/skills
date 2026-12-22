@@ -51,13 +51,90 @@ reset
 printf 'working\n  esc to interrupt\n' >"$st/screen"
 check "peek -w: 動き続けていれば TIMEOUT" "TIMEOUT" "$(peek -s S -b B -w -t 3 | head -1)"
 
+# 確認の画面は、Claude Code 2.1.354 の本物の画面の写し（2026-12-22。上の会話と、幅いっぱいの罫線は縮めた）
 reset
-printf '⏺ Bash(git push)\n\n Do you want to proceed?\n ❯ 1. Yes\n   2. Yes, and don\047t ask again for git push\n   3. No, and tell Claude what to do differently (esc)\n' >"$st/screen"
+cat >"$st/screen" <<'EOF'
+⏺ Pushing the current HEAD to origin once
+  ⎿  $ git push origin HEAD
+──────────────────────────────
+ Bash command
+ Push the current HEAD to origin once
+
+ Do you want to proceed?
+ ❯ 1. Yes
+   2. Yes, and don’t ask again for: git push *
+   3. Yes, and switch to auto mode · auto mode handles these prompts for you
+   4. No
+
+ tab to amend · ctrl+x r to report unwanted prompt · esc to cancel
+────────────────── label ─
+EOF
 check "peek -w: 許可の画面は PROMPT" "PROMPT" "$(peek -s S -b B -w -t 30 | head -1)"
 
 reset
-printf ' Do you trust the files in this folder?\n ❯ 1. Yes, I trust this folder\n   2. No, exit\n\n Enter to confirm · Esc to cancel\n' >"$st/screen"
+cat >"$st/screen" <<'EOF'
+ Trust this folder?
+ /work/app
+ Files here can run code without asking. Learn more
+
+ ❯ No, exit
+   Yes, I trust this folder
+
+ enter to confirm · esc to cancel
+EOF
 check "peek -w: フォルダの信頼の画面は PROMPT" "PROMPT" "$(peek -s S -b B -w -t 30 | head -1)"
+
+reset
+cat >"$st/screen" <<'EOF'
+  Ask · 色
+  どちらの色にしますか？
+  ❯ 1. 赤
+       赤を選びます
+    2. 青
+       青を選びます
+    3. Type something else
+
+  ↑/↓ to navigate · enter to select · esc to cancel
+────────────────── label ─
+EOF
+out=$(peek -s S -b B -w -t 30)
+check "peek -w: 見つけたら終了コード 0" 0 "$?"
+check "peek -w: 質問の画面は PROMPT（2.1.354 では、止まったと取り違えていた）" "PROMPT" "$(head -1 <<<"$out")"
+has "peek -w: 状態の後に、画面も出す" "どちらの色にしますか？" "$out"
+
+# 狭いペインでは、ほかのキーの案内が落ちて、これだけが残る（30桁の本物の画面の写し）
+reset
+cat >"$st/screen" <<'EOF'
+  Ask · 色
+  どちらの色にしますか？
+  ❯ 1. 赤
+       赤を選択
+    2. 青
+       青を選択
+    3. Type something else
+  esc to cancel
+────────────────── label ─
+EOF
+check "peek -w: 狭いペインの質問の画面も PROMPT" "PROMPT" "$(peek -s S -b B -w -t 30 | head -1)"
+
+# いちばん下の案内の文言が変わっても見分けられるように、残してある条件（本物の画面ではない）
+reset
+printf ' Do you want to proceed?\n ❯ 1. Yes\n   2. No\n' >"$st/screen"
+check "peek -w: 案内が無くても、問いと番号つきの選択肢があれば PROMPT" "PROMPT" "$(peek -s S -b B -w -t 30 | head -1)"
+reset
+printf ' Switch model?\n ❯ 1. Yes, switch\n   2. No, go back\n' >"$st/screen"
+check "peek -w: モデルの切り替えの画面は PROMPT" "PROMPT" "$(peek -s S -b B -w -t 30 | head -1)"
+
+reset
+cat >"$st/screen" <<'EOF'
+⏺ 「Do you want to proceed?」と「Yes, I trust this folder」の画面は変えていない。
+  案内の文は "Enter to confirm · Esc to cancel" と "Enter to select · esc to cancel" にそろえた
+──────────────────────────────
+❯ 
+────────────────── label ─
+  ⏸ manual mode on · ← 2 agents
+EOF
+check "peek -w: 本文に案内と同じ英語があるだけなら IDLE" "IDLE" "$(peek -s S -b B -w -t 30 | head -1)"
 
 reset
 printf '⏺ PR の説明を書いた。見出しは "Do you want the menu to stay open?" にした\n  次にテストを流す\n  esc to interrupt\n' >"$st/screen"
