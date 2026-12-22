@@ -43,7 +43,7 @@ Claude Code が前提のスキル（`ask-codex`・`dispatch-tasks`）には `.cl
 | 使うもの | 要るもの |
 |---|---|
 | どのスキルも | Claude Code。`install.sh` は bash で動く |
-| `ask-codex` | Codex の CLI（`codex`。ログイン済みであること）と `jq`。codex-cli 0.164.0 で確かめた |
+| `ask-codex` | Codex の CLI（`codex`。ログイン済みであること）と `jq`。codex-cli 0.177.3 で確かめた |
 | `dispatch-tasks` | Rex（`rex`）、`jq`、`git`。子が Codex を呼ぶので、`ask-codex` の前提も要る |
 
 スクリプトは macOS（bash 3.2 と BSD の道具）で動かしている。ほかの OS では確かめていない。
