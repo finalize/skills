@@ -119,7 +119,7 @@ git pull --ff-only                               # main の作業ツリーで。
 | `dispatch-tasks` | 複数のチケットを、司令塔のセッションから Rex の別々のセッションに割り振るとき。worktree・番号・起動・見張り・鍵のスクリプトと、指示文の雛形つき。Claude Code と Rex が前提 |
 
 出どころと、それぞれを測った記録（何が変わり、何が変わらなかったか。まだ確かめていないこと）は、
-各スキルの `references/measured.md` にある（`effective-tests` は `reference.md`）。ここには写さない。
+各スキルの `references/measured.md` にある。ここには写さない。
 
 ## 足すとき
 

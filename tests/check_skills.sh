@@ -8,10 +8,6 @@ here=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
 root=${1:-$here/..}
 cd "$root" || exit 2
 
-# 測った記録を references/measured.md に置かない例外。理由も書く
-#   effective-tests: 測った記録が無く、出どころ（研究と古典）は reference.md にある。測ったら measured.md を足して、ここから消す
-no_measured="effective-tests"
-
 bad=0
 say() {
   echo "$1: $2"
@@ -55,14 +51,11 @@ for d in skills/*/; do
   [ "$lines" -le 500 ] || say "$name" "SKILL.md が500行を超えた（${lines}行）。長い参照は references/ の別ファイルに移し、いつ読むかだけを本文に書く"
 
   # 出どころと測った記録の置き場。本文は呼ばれるたびに載るので、経緯は本文に置かない
-  case " $no_measured " in
-    *" $name "*) ;;
-    *) [ -f "${d}references/measured.md" ] ||
-      say "$name" "references/measured.md が無い。出どころと測った記録（何が変わり、何が変わらなかったか、確かめていないこと）はそこに置く" ;;
-  esac
+  [ -f "${d}references/measured.md" ] ||
+    say "$name" "references/measured.md が無い。出どころと測った記録（何が変わり、何が変わらなかったか、確かめていないこと）はそこに置く"
 
   # 本文が指す同梱のファイルがあること（`references/x.md`、`scripts/x.sh`、`${CLAUDE_SKILL_DIR}/scripts/x.sh` など）
-  refs=$(grep -oE '(`|\$\{CLAUDE_SKILL_DIR\}/)(references|schemas|scripts)/[A-Za-z0-9._/-]*|`reference\.md' "$f" |
+  refs=$(grep -oE '(`|\$\{CLAUDE_SKILL_DIR\}/)(references|schemas|scripts)/[A-Za-z0-9._/-]*' "$f" |
     sed -E 's/^`//; s/^\$\{CLAUDE_SKILL_DIR\}\///' | sort -u)
   for r in $refs; do
     [ -e "$d$r" ] || say "$name" "本文が指す $r が無い"
