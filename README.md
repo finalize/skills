@@ -74,7 +74,7 @@ Claude Code はセッション開始時にスキル一覧を読む。反映さ�
 クローンした場所（main の作業ツリー）で流す。
 
 ```sh
-pgrep -f 'heavy.sh|ask.sh'    # 何も出ないこと（張ってあるスクリプトを、ほかのセッションが動かしていない）
+ps -axo command= | grep -E '^[^ ]*(ba)?sh [^ ]*scripts/(heavy|ask)\.sh'    # 何も出ないこと（張ってあるスクリプトを、ほかのセッションが動かしていない）
 git pull --ff-only
 ./install.sh
 ```
