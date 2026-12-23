@@ -7,7 +7,7 @@ repo=$(cd "$here/.." && pwd -P)
 . "$here/lib.sh"
 MUTATE=${MUTATE_PY:-$repo/skills/effective-tests/scripts/mutate.py}
 
-fx=$(new_tmp)
+fx=$(new_tmp) || exit 1
 trap 'rm -rf "$fx"' EXIT
 export TMPDIR="$fx/tmp"
 mkdir -p "$TMPDIR"
@@ -52,6 +52,7 @@ wait_for() { # wait_for <ファイル> : できるまで待つ（最大10秒）
     sleep 0.1
     tries=$((tries + 1))
   done
+  [ -s "$1" ]
 }
 UNIT=(-- python3 -m unittest)
 
@@ -63,6 +64,11 @@ check "全部落ちれば 0 で終わる" 0 "$code"
 has "落ちた: 名前を出す" "落ちた  上限と同じでも入れる" "$out"
 has "落ちた: 落ちたテストを出す（狙ったテストかを見るため）" "test_上限と同じなら入らない" "$out"
 check "落ちた後、元に戻っている" "$source_text" "$(source_now)"
+
+spec '[{"name": "何でも入れる", "file": "price.py", "from": "n < high", "to": "n"}, {"name": "何も入れない", "file": "price.py", "from": "return n < high", "to": "raise ValueError"}]'
+mutate "${UNIT[@]}"
+has "落ちた: 2つ目からの名前も出す（狙ったテストが先頭とは限らないため）" "test_上限より小さければ入る" "$(printf '%s' "$out" | sed -n '/何も入れない/,$p')"
+has "落ちた: 2つ目からの名前も出す（もう片方）" "test_上限と同じなら入らない" "$(printf '%s' "$out" | sed -n '/何も入れない/,$p')"
 
 spec '[{"name": "百を境にしない", "file": "price.py", "from": "n > 100", "to": "False"}]'
 mutate "${UNIT[@]}"
@@ -97,7 +103,7 @@ else
 fi
 check "時間切れの後も、元に戻っている" "$source_text" "$(source_now)"
 
-# --- 道具ごとの落ち方。どれも、本物の道具で落として出た行（2026-12-23）
+# --- 道具ごとの落ち方。行の形は、本物の道具で落として見たもの（2026-12-23）
 shape() { # shape <説明> <期待する結果> <出力>
   printf '%s\n' "$3" >"$app/shape.txt"
   spec '[{"name": "x", "file": "price.py", "from": "n < high", "to": "True"}]'
@@ -106,16 +112,18 @@ shape() { # shape <説明> <期待する結果> <出力>
 }
 shape "vitest" 落ちた ' FAIL  a.test.ts > 組 > 中の名前'
 shape "vitest（色つき）" 落ちた "$(printf '\033[41m\033[1m FAIL \033[22m\033[49m a.test.ts\033[2m > \033[22m外の名前')"
-shape "Gradle" 落ちた 'SessionStoreTest > 鍵が壊れて直らなければ、作り直して保存する FAILED'
+shape "Gradle" 落ちた 'PriceTest > 上限と同じなら、断る FAILED'
 shape "Swift Testing" 落ちた '✘ Test "負の数も足せる" failed after 0.001 seconds with 1 issue.'
 shape "XCTest" 落ちた "Test Case '-[LibTests.OldTests testOld]' failed (0.058 seconds)."
 shape "go test" 落ちた '    --- FAIL: TestAdd/負の数 (0.00s)'
 shape "pytest" 落ちた 'FAILED test_a.py::TestK::test_k - RuntimeError: x - y'
+shape "pytest（場所に空白がある）" 落ちた 'FAILED tests/price rules/test_a.py::test_limit - AssertionError'
 shape "node --test" 落ちた '✖ 足し算 (0.674875ms)'
+shape "node --test（TAP）" 落ちた '    not ok 1 - 中'
 shape "vitest: 読み込めない" 確かめになっていない ' FAIL  b.test.ts [ b.test.ts ]
 Error: Transform failed with 1 error:'
-shape "Gradle: コンパイルできない" 確かめになっていない '> Task :core:auth:compileDebugKotlin FAILED
-e: file:///app/KeystoreCalls.kt:11:28 Cannot infer type for type parameter T.'
+shape "Gradle: コンパイルできない" 確かめになっていない '> Task :app:compileDebugKotlin FAILED
+e: file:///app/Price.kt:11:28 Cannot infer type for type parameter T.'
 shape "Swift: コンパイルできない" 確かめになっていない "Lib.swift:1:50: error: cannot find 'c' in scope
 error: Build failed"
 shape "Swift Testing: まとめの行だけでは、落ちたと数えない" 確かめになっていない '✘ Test run with 4 tests in 1 suite failed after 0.001 seconds with 3 issues.'
@@ -123,6 +131,8 @@ shape "go test: コンパイルできない" 確かめになっていない './a
 FAIL	x [build failed]'
 shape "pytest: 読み込めない" 確かめになっていない 'ERROR test_a.py'
 shape "node --test: 読み込めない" 確かめになっていない '✖ b.test.mjs (35.671167ms)'
+shape "node --test（TAP）: 読み込めない" 確かめになっていない 'not ok 1 - b.test.mjs'
+shape "unittest に似た、ビルドの失敗の行" 確かめになっていない 'ERROR: build (failed)'
 
 printf 'BROKEN one\n' >"$app/shape.txt"
 mutate -f '^BROKEN (.+)' -- /bin/sh -c 'grep -q "n < high" price.py || { cat shape.txt; exit 1; }'
@@ -165,8 +175,28 @@ check "戻した後に落ちれば、結果を信じない: 終了コード" 2 "
 has "戻した後に落ちれば、結果を信じない: 理由" "上の結果は当てにならない" "$out"
 
 fresh
+mutate -- /bin/sh -c 'grep -q "n < high" price.py || sed -i "" "s/return True/return n < high/" price.py'
+has "テストのコマンドが元の中身に作り直したら、落ちなかったと言わない（壊した中身で流れていないため）" "確かめになっていない  x" "$out"
+
+fresh
 mutate -- /usr/bin/sed -i '' 's/high/top/' price.py
 has "壊す前の流しで中身が変わり、当たらなくなったものは、落ちなかったと言わない" "確かめになっていない  x" "$out"
+
+fresh
+mutate -- ./no-such-runner
+check "コマンドを起こせないときは 2 で終わる（1 だと、落ちなかったものがあるように見える）" 2 "$code"
+
+fresh
+chmod 755 "$app/price.py"
+ln "$app/price.py" "$fx/linked.py"
+mutate -- /bin/sh -c 'grep -q "n < high" price.py || cp ../linked.py ../seen.py'
+check "ハードリンクで作った写しでも、元のファイルは壊さない" "$source_text" "$(cat "$fx/seen.py")"
+check "実行権限が変わらない" "-rwxr-xr-x" "$(stat -f %Sp "$app/price.py")"
+
+printf 'x = "aaa"\n' >"$app/overlap.py"
+spec '[{"name": "重なって当たる", "file": "overlap.py", "from": "aa", "to": "b"}]'
+mutate -- /usr/bin/true
+has "重なって2か所に当たるものも断る" "from が 2 か所" "$out"
 
 # --- 一部だけを流す
 fresh
@@ -180,6 +210,8 @@ mutate -s 1/2 "${UNIT[@]}"
 has "-s 1/2 は 1 つ目と 3 つ目" "一 三" "$(printf '%s' "$out" | sed -n 's/^落ち[^ ]*  //p' | tr '\n' ' ')"
 mutate -s 2/2 "${UNIT[@]}"
 has "-s 2/2 は残り" "壊した 1: 落ちた 0、落ちなかった 1" "$out"
+mutate -s 4/4 "${UNIT[@]}"
+check "-s で1件も当たらなければ 2 で終わる（0 だと、全部落ちたように見える）" 2 "$code"
 
 # --- 途中で止められたとき。壊れたまま残すと、そのままコミットされうる
 cat >"$app/slow.sh" <<'SH'
@@ -194,7 +226,10 @@ start_slow() { # 壊した状態で止まっている mutate.py を起こす。p
   rm -f "$fx/started"
   python3 "$MUTATE" -C "$app" "$fx/spec.json" -- /bin/sh slow.sh "$fx/started" >"$fx/slow.out" 2>&1 &
   slow=$!
-  wait_for "$fx/started"
+  wait_for "$fx/started" && return
+  ng "（前提）テストを起こせない: $(cat "$fx/slow.out")"
+  finish
+  exit 1
 }
 start_slow
 lacks "（前提）止める前は壊れている" "n < high" "$(source_now)"
@@ -217,6 +252,10 @@ lacks "（前提）KILL では壊れたまま残る" "n < high" "$(source_now)"
 mutate -- /usr/bin/true
 has "KILL で残った壊れは、次の回が戻す" "元に戻した: $app/price.py" "$out"
 check "KILL で残った壊れは、次の回が戻す: 中身" "$source_text" "$(source_now)"
+
+for journal in "$TMPDIR"/mutate-*.json; do printf '{"path": "' >"$journal"; done
+mutate -- /usr/bin/true
+has "控えが書きかけで終わっていても、次の回は動く（控えを書き終えてから壊すので、中身は無傷）" "落ちなかった  x" "$out"
 
 start_slow
 echo "# 流している間に、人が足した行" >>"$app/price.py"
