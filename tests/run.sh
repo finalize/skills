@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # スクリプトのテストと lint を全部流す。
-# 使い方: tests/run.sh [名前...]   例: tests/run.sh ask heavy   （名前は test_<名前>.sh の <名前>）
+# 使い方: tests/run.sh [名前...]   例: tests/run.sh ask mutate   （名前は test_<名前>.sh の <名前>）
 #   偽の codex・rex・claude と、一時ディレクトリの中の使い捨てのリポジトリで流す。
 #   本物の ~/.claude・~/.agents・~/.codex、Rex のセッション、Codex には触らない。モデルも呼ばない。
 #   本物の codex sandbox で読ませない決まりを見るのは、別の tests/sandbox.sh（手元用）。

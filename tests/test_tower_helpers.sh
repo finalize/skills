@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# dispatch-tasks の watch.sh・send.sh・log.sh。偽の rex と、使い捨ての worktree で流す（本物の Rex には何も送らない）。
+# dispatch-tasks の watch.sh・send.sh・log.sh・room.sh。偽の rex と、使い捨ての worktree で流す（本物の Rex には何も送らない）。
 set -u
 here=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
 repo=$(cd "$here/.." && pwd -P)
@@ -163,6 +163,65 @@ echo '質問: 2つ目' >>"$fx/wt-a/.tower/ask-tower.md"
 out=$(watch -t 2)
 has "watch: 質問が続いて定時まで待てなくても、時間が来ていれば質問と一緒に出す（質問）" "2つ目" "$out"
 has "watch: 質問が続いて定時まで待てなくても、時間が来ていれば質問と一緒に出す（定時）" "== a | BUSY" "$out"
+
+# --- room.sh: Mac の余裕。偽の sysctl と df で値を決める
+mac="$fx/mac"
+mkdir -p "$mac"
+cat >"$mac/sysctl" <<'FAKE'
+#!/bin/sh
+[ -n "$LOAD5" ] || exit 1
+if [ "${LC_ALL:-}" = C ]; then echo "{ 1.00 $LOAD5 1.00 }"; else echo "{ 1.00 $LOAD5 1.00 }" | tr . ,; fi
+echo 10
+echo 34359738368
+echo "$COMPRESSED"
+echo "$PRESSURE"
+FAKE
+cat >"$mac/df" <<'FAKE'
+#!/bin/sh
+echo 'Filesystem 1G-blocks Used Available Capacity iused ifree %iused Mounted on'
+echo "/dev/disk3s1s1 460 12 $DISK 40% 486811 203184800 0% /"
+FAKE
+chmod +x "$mac/sysctl" "$mac/df"
+quarter=8589934592 tenth_gb=107374183
+room() {
+  local load5=$1 compressed_bytes=$2 pressure_level=$3 disk_free_gb=$4
+  LOAD5=$load5 COMPRESSED=$compressed_bytes PRESSURE=$pressure_level DISK=$disk_free_gb \
+    LC_ALL=de_DE.UTF-8 PATH="$mac:/usr/bin:/bin" /bin/bash "$SC/room.sh"
+}
+verdict() { room "$@" | sed 's/ |.*//'; }
+
+while IFS='|' read -r name load mem pressure disk want; do
+  check "room: $name" "$want" "$(verdict "$load" "$mem" "$pressure" "$disk")"
+done <<TABLE
+どれも足りていれば、余裕あり|35.20|4189831168|1|19|余裕あり
+負荷がコア数の10倍ちょうどなら、まだ余裕あり|100.00|0|1|19|余裕あり
+負荷がコア数の10倍を超えたら、余裕なし|101.00|0|1|19|余裕なし（負荷）
+メモリの圧縮が搭載量の4分の1ちょうどなら、まだ余裕あり|1.00|$quarter|1|19|余裕あり
+メモリの圧縮が搭載量の4分の1を超えたら、余裕なし|1.00|$((quarter + tenth_gb))|1|19|余裕なし（メモリ）
+圧縮が少なくても、OS が不足と言えば、余裕なし|1.00|0|2|19|余裕なし（メモリ）
+ディスクの空きが 10GB なら、まだ余裕あり|1.00|0|1|10|余裕あり
+ディスクの空きが 10GB を切ったら、余裕なし|1.00|0|1|9|余裕なし（ディスク）
+出る値が上限と同じに見えるなら、余裕なしとは言わない（負荷）|100.01|0|1|19|余裕あり
+出る値が上限と同じに見えるなら、余裕なしとは言わない（メモリ）|1.00|$((quarter + 1))|1|19|余裕あり
+いくつも足りなければ、全部を言う|300.00|$((quarter * 2))|4|0|余裕なし（負荷・メモリ・ディスク）
+TABLE
+has "room: 判定のもとになった値も出す" "負荷 35（上限 100）| メモリの圧縮 4.0GB（上限 8.0）、OS の知らせ なし | ディスクの空き 19GB（下限 10）" "$(room 35.20 4294967296 1 19)"
+
+out=$(room "" 0 1 19)
+check "room: 値が読めなければ 1 で終わる" 1 "$?"
+has "room: 値が読めないのを、余裕ありとは言わない" "余裕は分からない" "$out"
+unknown="余裕は分からない（sysctl か df が読めない）"
+check "room: 負荷が数でなければ、余裕ありとは言わない" "$unknown" "$(verdict N/A 0 1 19)"
+check "room: メモリの圧縮が数でなければ、余裕ありとは言わない" "$unknown" "$(verdict 1.00 N/A 1 19)"
+check "room: ディスクの空きが読めなくても、余裕ありとは言わない" "$unknown" "$(verdict 1.00 0 1 "")"
+
+reset
+child a
+watch_on_mac() { LOAD5=$1 COMPRESSED=0 PRESSURE=1 DISK=19 FAKE_STATE="$st" PATH="$mac:$here/fake:/usr/bin:/bin" /bin/bash "$SC/watch.sh" -T "$tw" -t 0; }
+has "watch: 定時に、Mac の余裕を出す" "余裕なし（負荷）" "$(watch_on_mac 300.00)"
+out=$(watch_on_mac "")
+check "watch: Mac の余裕が読めなくても、定時は 0 で終わる" 0 "$?"
+has "watch: Mac の余裕が読めなくても、子の状態は出す" "== a | BUSY" "$out"
 
 # --- watch.sh: 見る相手がいないまま、黙って待たない
 refuses() { # refuses <説明> <出るはずの文>

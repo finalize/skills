@@ -4,7 +4,7 @@
 #   見るのは <司令塔のフォルダ>/children.jsonl の子（launch.sh -T が足す）。知らせ終えた印は <司令塔のフォルダ>/watch/ に残す
 #   質問 … 子の .tower/ask-tower.md に行が増えた
 #   IDLE・PROMPT・GONE・UNREACHABLE … 子の画面がその状態に変わった（peek.sh -S）。裏の処理を待っている間（WAITING）は知らせない
-#   定時 … 前の定時から時間がたった。子ごとの状態・最後のコミット・進み（.tower/progress.md の終わり）を出す
+#   定時 … 前の定時から時間がたった。Mac の余裕（room.sh）と、子ごとの状態・最後のコミット・進み（.tower/progress.md の終わり）を出す
 #   子の一覧が空、行が欠けている、worktree が無い、ほかの見張りが動いているときは、待たずに 1 で終わる
 set -euo pipefail
 
@@ -86,6 +86,7 @@ digest_is_due() { [ $(($(date +%s) - $(cat "$marks/digested-at"))) -ge "$limit" 
 
 digest() {
   echo "定時 $(date '+%H:%M')"
+  "$here/room.sh" || true
   while IFS=$'\t' read -r label wt s b; do
     echo "== ${label} | $(state_of "$s" "$b") | $(git -C "$wt" log -1 --format='%h %cr %s' 2>/dev/null </dev/null || echo コミットが読めない)"
     tail -n 3 "$wt/.tower/progress.md" 2>/dev/null || echo "（進みの記録が無い）"
