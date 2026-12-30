@@ -44,9 +44,10 @@ Rex の操作そのものは `rex` スキル、Codex の呼び方は `ask-codex`
    - **司令塔の見立て（直し方、怪しい所）は書かない。** 読み違えていると、設計する2人が同じ方へ寄る。要約も見立てなので、長くても本文を写す。
    - 関係のあるファイルは、場所だけを `.tower/files.md` に並べる（手順2で見たもの。なぜ関係があるかは書かない）。
 6. **重いものは、subagent と Codex に、別々に設計を頼む。** 並行で、バックグラウンドで走らせる。渡すのは `request.md` と `files.md` だけ。
-   司令塔がもう自分で設計を書いたなら、この2つは頼まない。その設計を `.tower/design.md` に置き、Codex に反論を頼み（ask-codex スキルの references/challenge-plan.md）、
+   **subagent は、Agent ツールの `effort` を `max` にして起こす。** 設計はやり直しがいちばん高くつく。指定しないと、司令塔の effort のままになる。モデルは指定しない（司令塔と同じになる）。
+   Codex は既定の xhigh のまま（利用枠がすぐ無くなる）。もう1人を Codex にするのは、系統の違うモデルなら、見落とす所が重なりにくいため。
+   重い設計を、司令塔は自分で書かない（司令塔の effort のままになり、上の `max` が効かない）。もう書いてあるときだけ、この2つは頼まず、その設計を `.tower/design.md` に置き、Codex に反論を頼み（ask-codex スキルの references/challenge-plan.md）、
    反論ごとの採否と根拠を `.tower/diff.md` に書いて、手順7へ進む。Codex の設計の1回は、これで使ったことになる。
-   subagent のモデルは指定しない（司令塔と同じになる）。もう1人は、見落とす所が重なりにくいように、系統の違うモデルにする。
    - subagent: 設計と確認項目（`references/brief.md` の形）を `.tower/design.md` に書かせる。`.tower/codex-design.md` は開かせない。
      spec のフォルダには置かない。scratchpad は再起動で消えるので置かない。
      作業フォルダの外なので、Write が止められることがある（subagent では確かめていない）。止められたら、Bash などの別の手で書かせず、
