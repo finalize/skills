@@ -33,7 +33,7 @@ Gemini CLI の共通の置き場で、Claude Code は `~/.claude/skills` を見�
 Cursor は互換のために `~/.claude/skills` も読むので、両方に張ったスキルは Cursor からは二重に見えうる
 （Cursor の文書の記述。重複をまとめるかは確かめていない）。
 
-Claude Code が前提のスキル（`ask-codex`・`dispatch-tasks`）には `.claude-only` を置いてある。
+Claude Code が前提のスキル（`ask-codex`・`dispatch-tasks`・`run-tower`）には `.claude-only` を置いてある。
 `install.sh` は、それを `~/.agents/skills` には張らない。
 
 ## 入れる
@@ -46,6 +46,7 @@ Claude Code が前提のスキル（`ask-codex`・`dispatch-tasks`）には `.cl
 | `effective-tests` | 壊して確かめる `mutate.py` に `python3`（標準のものだけ。3.9.6 で確かめた） |
 | `ask-codex` | Codex の CLI（`codex`。ログイン済みであること）と `jq`。codex-cli 0.177.3 で確かめた |
 | `dispatch-tasks` | Rex（`rex`）、`jq`、`git`。子が Codex を呼ぶので、`ask-codex` の前提も要る |
+| `run-tower` | `dispatch-tasks` と同じ。隣の `dispatch-tasks` の道具を使う |
 
 スクリプトは macOS（bash 3.2 と BSD の道具）で動かしている。ほかの OS では確かめていない。
 
@@ -118,6 +119,7 @@ git pull --ff-only                               # main の作業ツリーで。
 | `prevent-repeated-mistakes` | 同じ指摘を二度したとき。メモや CLAUDE.md に足す前に、構造・型・lint やフック・テストの順で起きなくし、過去の実際の誤りで止まるのを確かめる |
 | `ask-codex` | Codex に別視点を頼むとき（1つの作業につき、設計で1回、差分レビューで1回まで。原因調査や読む量の多い調査は、頼まれたときだけ）。呼び出し用の `ask.sh` と、秘密の置き場と `docs/` の下の資料を読ませないプロファイルつき。Claude Code が前提 |
 | `dispatch-tasks` | 複数のチケットを、司令塔のセッションから Rex の別々のセッションに割り振るとき。worktree・番号・起動・見張り・鍵のスクリプトと、指示文の雛形つき。Claude Code と Rex が前提 |
+| `run-tower` | `/run-tower <仕事の名前>` と打ったときだけ。そのセッションを、何日も続く司令塔にする。役の決まり、許可の台帳、記録の置き場、見張りの回し方、引き継ぎ。割り振りの手順と道具は `dispatch-tasks` のもの |
 
 出どころと、それぞれを測った記録（何が変わり、何が変わらなかったか。まだ確かめていないこと）は、
 各スキルの `references/measured.md` にある。ここには写さない。

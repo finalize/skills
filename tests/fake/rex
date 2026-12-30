@@ -1,6 +1,8 @@
 #!/bin/bash
 # 偽の rex。本物の Rex には何も送らない。
-#   capture : FAKE_STATE/screen.<何回目> があればそれ、無ければ FAKE_STATE/screen の中身を返す。中身が GONE なら失敗する
+#   capture : FAKE_STATE/screen.<何回目> があればそれ、無ければ FAKE_STATE/screen の中身を返す。中身が GONE なら 3、UNREACHABLE なら 4 で失敗する（本物の番号。2026-12-30）
+#             -b のブロックに FAKE_STATE/screen-of.<ブロック> があれば、先にそれを返す（子が何人もいるとき用）
+#   send    : 引数を1つずつ FAKE_STATE/send.log に残す
 #   new     : 引数を FAKE_STATE/rexnew.log に残し、-- の後ろのコマンドを実行して（出力は FAKE_STATE/child.out）、JSON を返す
 case ${1:-} in
   capture)
@@ -8,11 +10,27 @@ case ${1:-} in
     echo "$n" >"$FAKE_STATE/count"
     f="$FAKE_STATE/screen.$n"
     [ -e "$f" ] || f="$FAKE_STATE/screen"
+    prev=""
+    for a in "$@"; do
+      if [ "$prev" = "-b" ] && [ -e "$FAKE_STATE/screen-of.$a" ]; then f="$FAKE_STATE/screen-of.$a"; fi
+      prev=$a
+    done
     if [ "$(cat "$f")" = "GONE" ]; then
       echo "Error: block not found" >&2
-      exit 1
+      exit 3
+    fi
+    if [ "$(cat "$f")" = "UNREACHABLE" ]; then
+      echo "Error: no Rex server is running" >&2
+      exit 4
     fi
     cat "$f"
+    ;;
+  send)
+    shift
+    {
+      echo "--- rex send"
+      for a in "$@"; do printf 'arg=%q\n' "$a"; done
+    } >>"$FAKE_STATE/send.log"
     ;;
   new)
     shift

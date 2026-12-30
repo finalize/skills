@@ -151,6 +151,31 @@ check "peek -w: 待っている途中で消えたら GONE" "GONE" "$out"
 peek -s S >/dev/null 2>&1
 check "peek: 引数が足りない" 2 "$?"
 
+# --- peek.sh -S: 今の状態を1語で。案内の行は Claude Code 2.1.358 の本物の画面の写し（2026-12-30）
+footer() { # footer <会話の終わり> <いちばん下の案内>
+  reset
+  printf '%s\n\n──────────────── label ─\n❯ \n────────────────\n  ⏵⏵ auto mode on · %s\n' "$1" "$2" >"$st/screen"
+}
+footer '✶ Tempering… (57s · ↓ 6.4k tokens)' '1 shell · esc to interrupt · ← 2 agents · ↓ to manage'
+check "peek -S: 考えている間は、裏の処理があっても BUSY" "BUSY" "$(peek -s S -b B -S)"
+footer '✻ Cooked for 5s · done 12:30 · 1 shell still running' '1 shell · ← 2 agents · ↓ to manage'
+check "peek -S: 止まっていて、裏の処理が残っていれば WAITING" "WAITING" "$(peek -s S -b B -S)"
+footer '✻ Cooked for 5s · done 12:30' 'PR #12 · 3 monitors'
+check "peek -S: 案内の終わりが裏の見張りの数でも WAITING" "WAITING" "$(peek -s S -b B -S)"
+footer '✻ Waiting for 1 background agent to finish' '← 2 agents'
+check "peek -S: 裏のエージェントを待っていれば WAITING" "WAITING" "$(peek -s S -b B -S)"
+footer '✻ Cooked for 5s · done 12:30 · 1 shell still running' '← 2 agents'
+check "peek -S: 裏の処理が終わった後に会話に残る「still running」では WAITING にしない" "IDLE" "$(peek -s S -b B -S)"
+reset
+printf ' Do you want to proceed?\n ❯ 1. Yes\n   2. No\n\n esc to cancel\n' >"$st/screen"
+check "peek -S: 確認の画面は PROMPT" "PROMPT" "$(peek -s S -b B -S)"
+reset
+echo GONE >"$st/screen"
+check "peek -S: セッションが無ければ GONE" "GONE" "$(peek -s S -b B -S 2>/dev/null)"
+reset
+echo UNREACHABLE >"$st/screen"
+check "peek -S: Rex に繋がらないだけなら、GONE と言わない（生きている子を起こし直さないため）" "UNREACHABLE" "$(peek -s S -b B -S 2>/dev/null)"
+
 # --- launch.sh
 reset
 cat >"$fx/brief.md" <<'EOF'
@@ -168,6 +193,42 @@ has "launch: モデルを渡す" "argv[2]=<<opus>>" "$child"
 has "launch: 権限モードの既定は auto" "argv[4]=<<auto>>" "$child"
 has "launch: effort を渡す" "argv[8]=<<xhigh>>" "$child"
 has "launch: 指示文を崩さない" "argv[9]=<<$(cat "$fx/brief.md")>>" "$child"
+
+# --- launch.sh -T: 起こした子を、司令塔の一覧に足す
+reset
+mkdir -p "$fx/tower"
+out=$(cd "$fx" && launch -l "101 メニュー" -C "work dir" -m opus -i "$fx/brief.md" -T "$fx/tower")
+check "launch -T: 出すものは変わらない" '{"session":"session:fake","block":"block:fake"}' "$out"
+row='{"label":"101 メニュー","worktree":"'"$fx"'/work dir","session":"session:fake","block":"block:fake"}'
+check "launch -T: 一覧に、絶対パスの worktree つきで足す" "$row" "$(cat "$fx/tower/children.jsonl")"
+launch -l "102" -C "$fx/work dir" -m opus -i "$fx/brief.md" -T "$fx/tower" >/dev/null
+check "launch -T: 2人目は、前の行を残して足す" "101 メニュー
+102" "$(jq -r .label "$fx/tower/children.jsonl")"
+reset
+err=$(launch -l "102" -C "$fx/work dir" -m opus -i "$fx/brief.md" -T "$fx/tower" 2>&1 >/dev/null)
+check "launch -T: 同じラベルの子が一覧にいれば止まる" 1 "$?"
+has "launch -T: 閉じた子なら行を消すよう言う" "その行を消してから" "$err"
+launch -l "103" -C "$fx/work dir" -m opus -i "$fx/brief.md" -T "$fx/nosuch" >/dev/null 2>&1
+check "launch -T: 司令塔のフォルダが無ければ止まる" 1 "$?"
+for bad in "a/b" ".a" ".."; do
+  launch -l "$bad" -C "$fx/work dir" -m opus -i "$fx/brief.md" -T "$fx/tower" >/dev/null 2>&1
+  check "launch -T: 印と控えのファイルの名前にできないラベルは断る [$bad]" 1 "$?"
+done
+mkdir -p "$fx/broken" "$fx/readonly"
+echo '{"label":"101' >"$fx/broken/children.jsonl"
+launch -l "104" -C "$fx/work dir" -m opus -i "$fx/brief.md" -T "$fx/broken" >/dev/null 2>&1
+check "launch -T: 一覧が壊れていれば止まる" 1 "$?"
+: >"$fx/readonly/children.jsonl"
+chmod 444 "$fx/readonly/children.jsonl"
+launch -l "105" -C "$fx/work dir" -m opus -i "$fx/brief.md" -T "$fx/readonly" >/dev/null 2>&1
+check "launch -T: 一覧に書けなければ止まる" 1 "$?"
+check "launch -T: 止まるときは、子を起こす前に止まる" "" "$(cat "$st/rexnew.log" 2>/dev/null)"
+
+reset
+mkdir -p "$fx/reuse/watch"
+echo IDLE >"$fx/reuse/watch/101.told"
+launch -l "101" -C "$fx/work dir" -m opus -i "$fx/brief.md" -T "$fx/reuse" >/dev/null
+check "launch -T: 同じラベルの前の子の印を、新しい子に引き継がない" "" "$(cat "$fx/reuse/watch/101.told" 2>/dev/null)"
 
 launch -l x -C "$fx/work dir" -i "$fx/brief.md" >/dev/null 2>&1
 check "launch: モデルを渡さなければ止まる" 2 "$?"

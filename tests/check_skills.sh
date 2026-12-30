@@ -60,6 +60,12 @@ for d in skills/*/; do
   for r in $refs; do
     [ -e "$d$r" ] || say "$name" "本文が指す $r が無い"
   done
+  # 隣のスキルのファイル（`${CLAUDE_SKILL_DIR}/../<スキル>/…`）。向こうで名前を変えたときに気づく
+  # shellcheck disable=SC2016 # 本文に書いてある文字のまま探す。シェルに展開させない
+  refs=$(grep -oE '\$\{CLAUDE_SKILL_DIR\}/\.\./[A-Za-z0-9._/-]*' "$f" | sed -E 's/^\$\{CLAUDE_SKILL_DIR\}\///' | sort -u)
+  for r in $refs; do
+    [ -e "$d$r" ] || say "$name" "本文が指す隣のスキルの ${r#../} が無い"
+  done
 done
 
 exit "$bad"
