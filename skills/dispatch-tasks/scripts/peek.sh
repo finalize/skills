@@ -58,8 +58,8 @@ is_busy() { grep -q 'esc to interrupt' <<<"$1"; }
 is_waiting() {
   local shown
   shown=$(grep -v '^[[:space:]]*$' <<<"$1" || true)
-  tail -n 3 <<<"$shown" | grep -qE '· [0-9]+ (shell|monitor)s?( ·|[[:space:]]*$)' ||
-    tail -n 12 <<<"$shown" | grep -qE '^[^[:alnum:]]*Waiting for [0-9]+ background'
+  grep -qE '· [0-9]+ (shell|monitor)s?( ·|[[:space:]]*$)' <<<"$(tail -n 3 <<<"$shown")" ||
+    grep -qE '^[^[:alnum:]]*Waiting for [0-9]+ background' <<<"$(tail -n 12 <<<"$shown")"
 }
 
 rex_not_found=3

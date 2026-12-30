@@ -28,7 +28,7 @@ marks="$tower/watch"
 mkdir -p "$marks"
 
 other=$(cat "$marks/pid" 2>/dev/null || true)
-if [ -n "$other" ] && ps -p "$other" -o command= 2>/dev/null | grep -q 'watch\.sh'; then
+if [ -n "$other" ] && grep -q 'watch\.sh' <<<"$(ps -p "$other" -o command= 2>/dev/null)"; then
   echo "ほかの見張りが動いている: pid ${other}" >&2
   exit 1
 fi
