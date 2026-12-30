@@ -83,4 +83,12 @@ run "$fx/ref"
 has "本文が指すのに無いファイルを止める" "本文が指す scripts/check-contrast.mjs が無い" "$OUT"
 lacks "あるファイルは止めない" "references/measured.md が無" "$OUT"
 
+# --- 隣のスキルのファイルを指す（run-tower は dispatch-tasks の道具を使う）
+skill "$fx/next" run-tower
+skill "$fx/next" dispatch-tasks
+# shellcheck disable=SC2016 # 本文にこの文字のまま書く
+printf '`${CLAUDE_SKILL_DIR}/../dispatch-tasks/SKILL.md` を読み、`${CLAUDE_SKILL_DIR}/../dispatch-tasks/scripts/watch.sh` を流す。\n' >>"$fx/next/skills/run-tower/SKILL.md"
+run "$fx/next"
+check "隣のスキルに無いファイルを指していれば、それだけを止める" "run-tower: 本文が指す隣のスキルの dispatch-tasks/scripts/watch.sh が無い" "$OUT"
+
 finish
