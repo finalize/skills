@@ -157,6 +157,28 @@ Rex と Claude Code が前提。
 同じときに、今のやり方と合わなくなっていた所を直した: モデル（司令塔と設計の subagent を Fable に決めていたのを、利用者の判断でやめた。上の Fable の話は、当時の記録）、許可の渡し方（最初の指示文に、利用者の言葉ごと書く）、
 Codex の設計での使い方（司令塔が設計を書いたときは、反論を頼む）。
 
+## 子の状態を、画面でなく申告で見る（2026-12-31、Claude Code 2.1.358、Rex 0.1.0-preview.25）
+
+subagent を使って終わった子を、`peek.sh -S` が WAITING と出し続けた。会話に残る「Waiting for 1 background agent to finish」を、まだ待っていると読んだため。
+`watch.sh` は WAITING を知らせないので、司令塔は定時まで気づけない。
+
+Claude Code は、自分の状態を Rex に申告している（OSC 7501。`rex block call … program_status` で読める）。試しの子（Haiku 5.5、manual mode）で、場面ごとに1〜2回見た。
+
+| 場面 | 申告 |
+|---|---|
+| 起動した直後、質問・許可を Esc で断った後、作業を Esc で止めた後 | `idle` |
+| 作業中、`/compact` の間 | `working` |
+| 裏のシェル・裏の subagent を待つ間 | `working`（裏の処理ごとの、`id` つきの記録も出る） |
+| 終わった後 | `done` |
+| 許可の画面、フォルダの信頼の画面 | `blocked`、`kind` は `permission` |
+| 質問（AskUserQuestion）の画面 | `blocked`、`kind` は `question` |
+
+- 申告を先に見て、申告が無いときだけ画面で見分ける形にした。申告が無いときは、上の誤りが残る
+- 確認の画面は、申告と画面のどちらかに出ていれば PROMPT とする。申告に出ない画面があると、`send.sh` の送った字がその答えになるため
+- `launch.sh` で起こした子（Opus 5.6、auto mode）に subagent を使わせ、`watch.sh` で見張った（2回）。どちらも、終わると定時を待たずに IDLE を知らせた。
+  同じ画面を、直す前の `peek.sh` は WAITING と読んだ
+- 見ていないもの: auto mode の子の確認の画面、モデルの切り替えの画面、`error` になる場面
+
 ## 重い処理の鍵（`heavy.sh`）を消した（2026-12-30、M 系の Mac、10コア、32GB）
 
 鍵を使った約155時間の会話の記録では、待ちが481回、うち5分以上が109回、最長は約30分だった。別に25分見張ると、その間ずっとだれかが待っていて、平均 3.8 本。
