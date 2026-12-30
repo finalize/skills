@@ -176,6 +176,76 @@ reset
 echo UNREACHABLE >"$st/screen"
 check "peek -S: Rex に繋がらないだけなら、GONE と言わない（生きている子を起こし直さないため）" "UNREACHABLE" "$(peek -s S -b B -S 2>/dev/null)"
 
+# --- peek.sh: 子が Rex に申告した状態（program_status）。JSON と画面は、Claude Code 2.1.358 と Rex 0.1.0-preview.25 の本物の写し（2026-12-31）
+reports() { # reports <state> [記録に足す項目] [ほかの記録]
+  printf '{"records":[{"state":"%s"%s,"app":"claude-code","effective_app":"claude-code","updated_at":"2026-12-31T01:12:56.407491+09:00","owner":{"pid":32539,"name":"claude"}}%s]}\n' \
+    "$1" "${2:-}" "${3:-}" >"$st/status"
+}
+background=',{"id":"af16f8bfffa6d1726","state":"working","effective_app":"claude-code","updated_at":"2026-12-31T01:12:39.1+09:00","owner":{"pid":32539,"name":"claude"}}'
+
+reset
+cat >"$st/screen" <<'EOF'
+⏺ 起こした
+✻ Waiting for 1 background agent to finish
+⏺ Agent "Foreground sleep then reply ok" finished · 17s
+⏺ subagent が完了し、結果は「ok」でした。
+✻ Crunched for 20s · done 1:12
+────────────────── label ─
+❯ 結果を教えて
+──────────────────────────
+  ⏸ manual mode on · ← 2 agents
+EOF
+reports "done"
+check "peek -S: 裏のエージェントが終わった後に「Waiting for 1 background agent」が画面に残っていても IDLE" "IDLE" "$(peek -s S -b B -S)"
+
+footer '✻ Cooked for 5s · done 12:30' '← 2 agents'
+reports blocked ',"kind":"permission","msg":"approve Bash: git push"'
+check "peek -S: 知らない文言の確認の画面でも、子が blocked と申告していれば PROMPT" "PROMPT" "$(peek -s S -b B -S)"
+check "peek -w: 知らない文言の確認の画面でも、子が blocked と申告していれば PROMPT" "PROMPT" "$(peek -s S -b B -w -t 30 | head -1)"
+
+footer '✶ Tempering… (57s)' '← 2 agents'
+reports working
+check "peek -S: 作業中の案内が画面に無くても、子が working と申告していれば BUSY" "BUSY" "$(peek -s S -b B -S)"
+check "peek -w: 作業中の案内が画面に無くても、子が working と申告していれば待ち続ける" "TIMEOUT" "$(peek -s S -b B -w -t 4 | head -1)"
+
+footer '✻ Cooked for 5s · done 12:30 · 1 shell still running' '1 shell · ← 2 agents · ↓ to manage'
+reports working ',"msg":"1 shell still running"' "$background"
+check "peek -S: 裏の処理を待つ子も working と申告するので、画面で見分けて WAITING" "WAITING" "$(peek -s S -b B -S)"
+check "peek -w: 裏の処理だけが残っている子は、止まったとみなす" "IDLE" "$(peek -s S -b B -w -t 30 | head -1)"
+
+for state in idle "done" error; do
+  footer '⏺ 案内の「esc to interrupt」の文言を直した' '← 2 agents'
+  reports "$state"
+  check "peek -S: 会話に「esc to interrupt」とあっても、子が ${state} と申告していれば IDLE" "IDLE" "$(peek -s S -b B -S)"
+done
+check "peek -w: 会話に「esc to interrupt」とあっても、止まったと申告した子を待ち続けない" "IDLE" "$(peek -s S -b B -w -t 6 | head -1)"
+
+reset
+printf ' Switch model?\n ❯ 1. Yes, switch\n   2. No, go back\n' >"$st/screen"
+reports idle
+check "peek -S: 申告が idle でも、確認の画面が見えていれば PROMPT（send.sh の字が、画面の答えになるのを防ぐ）" "PROMPT" "$(peek -s S -b B -S)"
+
+footer '✶ Tempering… (57s)' '1 shell · esc to interrupt · ← 2 agents'
+reports working
+printf ' Do you want to proceed?\n ❯ 1. Yes\n   2. No\n\n esc to cancel\n' >"$st/screen-after-status"
+check "peek -S: 申告を聞いている間に確認の画面が出ても PROMPT" "PROMPT" "$(peek -s S -b B -S)"
+
+unusable_status() { # unusable_status <なぜ使えないか> <program_status の返事>
+  footer '✶ Tempering… (57s)' '1 shell · esc to interrupt · ← 2 agents'
+  printf '%s\n' "$2" >"$st/status"
+  check "peek -S: ${1}ときは、画面で見分ける" "BUSY" "$(peek -s S -b B -S)"
+}
+unusable_status "申告が無い" '{"records":[]}'
+unusable_status "返事が JSON でない" 'not json'
+unusable_status "返事が途中から壊れている" '{"records":[{"state":"done","app":"claude-code"}]} {"records":'
+unusable_status "知らない状態を申告された" '{"records":[{"state":"paused","app":"claude-code"}]}'
+unusable_status "申告したのが Claude Code でない" '{"records":[{"state":"done","app":"cargo"}]}'
+unusable_status "申告が裏の処理の分だけの" '{"records":[{"id":"bebswx3yd","state":"done","app":"claude-code"}]}'
+footer '✶ Tempering… (57s)' '1 shell · esc to interrupt · ← 2 agents'
+reports "done"
+echo 1 >"$st/status-rc"
+check "peek -S: 申告を聞くのに失敗したら、返事の中身があっても使わず、画面で見分ける" "BUSY" "$(peek -s S -b B -S)"
+
 # --- launch.sh
 reset
 cat >"$fx/brief.md" <<'EOF'

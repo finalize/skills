@@ -4,6 +4,7 @@
 #   -w のときは1行目に IDLE（止まった）・PROMPT（確認の画面）・GONE（セッションが無い）・TIMEOUT（時間切れ）を出す
 #   -S は待たずに、今の状態を1語だけ出す: BUSY（作業中）・WAITING（裏の処理を待っている）・IDLE・PROMPT・GONE・
 #      UNREACHABLE（Rex に繋がらない。子は生きているかもしれない）
+#   状態は、子の Claude Code が Rex に申告したもの（program_status）を先に見る。申告が無ければ、画面の文字で見分ける
 #   画面に出ているものしか見えない。畳まれたツールの結果は、子の会話の記録（jsonl）を読む
 #   終了コードは、セッションが無い（GONE）ときだけ 1。画面が空でも 0
 set -euo pipefail
@@ -21,7 +22,7 @@ while getopts "s:b:n:wt:S" opt; do
   esac
 done
 if [ -z "$s" ] || [ -z "$b" ]; then
-  sed -n '3,8p' "$0" >&2
+  sed -n '3,9p' "$0" >&2
   exit 2
 fi
 
@@ -62,8 +63,43 @@ is_waiting() {
     grep -qE '^[^[:alnum:]]*Waiting for [0-9]+ background' <<<"$(tail -n 12 <<<"$shown")"
 }
 
+reported_state_or_empty() {
+  local reply state
+  reply=$(rex block call -s "$s" -b "$b" program_status 2>/dev/null) || return 0
+  state=$(jq -r 'first(.records[]? | select(.id == null and .app == "claude-code") | .state) // empty' <<<"$reply" 2>/dev/null) || return 0
+  printf '%s\n' "$state"
+}
+
+# 画面は、申告より後に取ったものを渡す（申告を聞いている間に出た確認の画面を見落とさない）
+state_from() { # state_from <申告> <画面>
+  local reported=$1 screen=$2
+  # 確認の画面を見落とすと、send.sh の送った字がその答えになる。申告と画面の、どちらかに出ていれば PROMPT
+  if [ "$reported" = blocked ] || is_prompt "$screen"; then
+    echo PROMPT
+    return
+  fi
+  case $reported in
+    idle | done | error)
+      echo IDLE
+      return
+      ;;
+  esac
+  # 裏の処理を待つ間も working と申告するので、BUSY と WAITING は画面で分ける
+  if is_busy "$screen"; then
+    echo BUSY
+  elif is_waiting "$screen"; then
+    echo WAITING
+  elif [ "$reported" = working ]; then
+    echo BUSY
+  else
+    echo IDLE
+  fi
+}
+
 rex_not_found=3
 rc=0
+reported=""
+[ -z "$state_only" ] || reported=$(reported_state_or_empty)
 out=$(cap 2>&1) || rc=$?
 if [ -n "$state_only" ] && [ "$rc" -ne 0 ] && [ "$rc" -ne "$rex_not_found" ]; then
   echo UNREACHABLE
@@ -72,27 +108,21 @@ if [ -n "$state_only" ] && [ "$rc" -ne 0 ] && [ "$rc" -ne "$rex_not_found" ]; th
 fi
 [ "$rc" -eq 0 ] || gone "$out"
 if [ -n "$state_only" ]; then
-  if is_prompt "$out"; then
-    echo PROMPT
-  elif is_busy "$out"; then
-    echo BUSY
-  elif is_waiting "$out"; then
-    echo WAITING
-  else
-    echo IDLE
-  fi
+  state_from "$reported" "$out"
   exit 0
 fi
 if [ -n "$wait" ]; then
   state=TIMEOUT idle=0 end=$((SECONDS + timeout))
   while [ "$SECONDS" -lt "$end" ]; do
+    reported=$(reported_state_or_empty)
     if ! out=$(cap 2>&1); then gone "$out"; fi
-    if is_prompt "$out"; then
+    now=$(state_from "$reported" "$out")
+    if [ "$now" = PROMPT ]; then
       state=PROMPT
       break
     fi
     # 3回続けて作業中でなければ、止まったとみなす
-    if is_busy "$out"; then idle=0; else idle=$((idle + 1)); fi
+    if [ "$now" = BUSY ]; then idle=0; else idle=$((idle + 1)); fi
     if [ "$idle" -ge 3 ]; then
       state=IDLE
       break

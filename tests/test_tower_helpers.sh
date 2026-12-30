@@ -120,6 +120,14 @@ lacks "watch: 一瞬だけ止まって見えた子は、知らせない" "IDLE a
 
 reset
 child a
+screen a '✻ Waiting for 1 background agent to finish
+⏺ subagent が完了した
+❯ '
+echo '{"records":[{"state":"done","app":"claude-code"}]}' >"$st/status-of.block:a"
+has "watch: subagent を使って終わった子を、定時を待たずに知らせる" "IDLE a" "$(watch -t 5)"
+
+reset
+child a
 child b
 screen a "$IDLE"
 screen b "$PROMPT"
